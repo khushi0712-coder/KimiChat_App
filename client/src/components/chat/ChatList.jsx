@@ -210,7 +210,7 @@ function AboutModal({ onClose }) {
               onMouseEnter={e => e.target.style.opacity = '0.8'}
               onMouseLeave={e => e.target.style.opacity = '1'}
             >
-              priyajain7988@gmail.com
+              khushi0712042@gmail.com
             </a>
           </div>
 
@@ -225,7 +225,7 @@ function AboutModal({ onClose }) {
               Developer
             </div>
             <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text)' }}>
-              Priya Jain
+              Khushi
             </div>
           </div>
         </div>

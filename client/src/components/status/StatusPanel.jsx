@@ -1566,6 +1566,7 @@ function StatusViewer({
   const [reply, setReply] = useState('');
   const [reactions, setReactions] = useState({});
   const [userReaction, setUserReaction] = useState(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   useEffect(() => {
     if (!status) return;
@@ -1589,13 +1590,13 @@ function StatusViewer({
 
   const handleDelete = async () => {
     if (!status?._id) return;
-    if (!window.confirm('Delete this status?')) return;
     try {
       const res = await api.delete(`/status/${status._id}`);
       if (res.data.success) {
+        setShowDeleteConfirm(false);
         toast.success('Status deleted');
         onClose();
-        
+
         if (typeof window.fetchStatuses === 'function') {
           window.fetchStatuses();
         } else {
@@ -1697,7 +1698,7 @@ function StatusViewer({
         <div style={{ display: 'flex', gap: 8 }}>
           {(me?._id === owner?._id || me?._id === status?.user?._id) && (
             <button
-              onClick={handleDelete}
+              onClick={() => setShowDeleteConfirm(true)}
               style={{
                 background: 'rgba(255,79,163,.3)',
                 border: 'none',
@@ -2053,6 +2054,128 @@ function StatusViewer({
           </button>
         ))}
       </div>
+
+      {showDeleteConfirm && (
+        <div
+          role="presentation"
+          onClick={() => setShowDeleteConfirm(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShowDeleteConfirm(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+            background: 'rgba(2, 8, 18, 0.72)',
+            backdropFilter: 'blur(7px)',
+            WebkitBackdropFilter: 'blur(7px)',
+            animation: 'statusDeleteFade 0.18s ease-out',
+          }}
+        >
+          <style>{`
+            @keyframes statusDeleteFade {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+            @keyframes statusDeletePop {
+              from { opacity: 0; transform: translateY(10px) scale(.97); }
+              to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+          `}</style>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-status-title"
+            aria-describedby="delete-status-description"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 410,
+              padding: 28,
+              borderRadius: 22,
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border)',
+              boxShadow: '0 24px 70px rgba(0,0,0,.5)',
+              textAlign: 'center',
+              animation: 'statusDeletePop 0.22s ease-out',
+            }}
+          >
+            <div style={{
+              width: 62,
+              height: 62,
+              margin: '0 auto 18px',
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 27,
+              color: 'var(--red)',
+              background: 'rgba(255,68,68,.12)',
+              border: '1px solid rgba(255,68,68,.2)',
+            }}>
+              🗑️
+            </div>
+            <h2 id="delete-status-title" style={{
+              margin: '0 0 10px',
+              color: 'var(--text)',
+              fontSize: 21,
+              fontWeight: 700,
+              fontFamily: 'var(--font-display)',
+            }}>
+              Delete Status?
+            </h2>
+            <p id="delete-status-description" style={{
+              margin: '0 0 25px',
+              color: 'var(--text-dim)',
+              fontSize: 14,
+              lineHeight: 1.65,
+            }}>
+              Are you sure you want to delete this status? This action cannot be undone.
+            </p>
+            <div style={{ display: 'flex', gap: 12 }}>
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                style={{
+                  flex: 1,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-card2)',
+                  color: 'var(--text)',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                style={{
+                  flex: 1,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: 'none',
+                  background: 'var(--red)',
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 5px 14px rgba(255,68,68,.2)',
+                }}
+              >
+                Delete Status
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
