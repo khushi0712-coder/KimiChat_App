@@ -1905,6 +1905,19 @@ function StatusViewer({
           to { opacity: 1; }
         }
       `}</style>
+      {showSeenBy && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 40,
+            background: 'rgba(2,8,18,.18)',
+            backdropFilter: 'blur(4px)',
+            WebkitBackdropFilter: 'blur(4px)',
+          }}
+        />
+      )}
       
       <div style={{ display: 'flex', gap: 4, padding: '16px 16px 8px' }}>
         {Array.from({ length: total }).map((_, i) => (
@@ -2196,10 +2209,6 @@ function StatusViewer({
                 zIndex: 100000,
                 display: 'flex',
                 justifyContent: 'flex-end',
-                background: 'rgba(2,8,18,.18)',
-                backdropFilter: 'blur(8px)',
-                WebkitBackdropFilter: 'blur(8px)',
-                pointerEvents: 'auto',
                 animation: 'statusSheetBackdropIn .22s ease-out',
               }}
             >
@@ -2212,6 +2221,7 @@ function StatusViewer({
                   width: 'min(360px, 92vw)',
                   height: '100dvh',
                   overflowY: 'auto',
+                  zIndex: 1,
                   background:
                     'radial-gradient(circle at 92% 8%, rgba(26,140,255,.24), transparent 34%), radial-gradient(circle at 12% 92%, rgba(0,201,177,.16), transparent 38%), linear-gradient(180deg, rgba(12,22,38,.96), rgba(4,10,20,.98))',
                   borderLeft: '1px solid rgba(255,255,255,.18)',
