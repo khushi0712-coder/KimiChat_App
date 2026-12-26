@@ -2,9 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Avatar from '../ui/Avatar';
 import { toast } from 'sonner';
 
-export default function ContactProfile({ contact, chat, onClose, messages = [] }) {
-  if (!contact && !chat) return null;
-
+export default function ContactProfile({ contact, chat, onClose, onExitGroup, messages = [] }) {
   const isGroup = chat?.isGroup;
   
   const isAI = chat?.isAI;
@@ -20,6 +18,37 @@ export default function ContactProfile({ contact, chat, onClose, messages = [] }
   const [showMedia, setShowMedia] = useState(false);
   const [showDisappearing, setShowDisappearing] = useState(false);
   const [disappearingValue, setDisappearingValue] = useState(() => JSON.parse(localStorage.getItem('kc_disappearing_chats') || '{}')[chat?._id] || 'Off');
+  const [exitingGroup, setExitingGroup] = useState(false);
+  const [showExitConfirmation, setShowExitConfirmation] = useState(false);
+
+  useEffect(() => {
+    if (!showExitConfirmation) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !exitingGroup) {
+        setShowExitConfirmation(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showExitConfirmation, exitingGroup]);
+
+  const handleExitGroup = async () => {
+    if (!onExitGroup || exitingGroup) return;
+
+    setExitingGroup(true);
+    try {
+      await onExitGroup(chat._id);
+      setShowExitConfirmation(false);
+    } catch (err) {
+      toast.error(err.message || 'Failed to exit group');
+    } finally {
+      setExitingGroup(false);
+    }
+  };
+
+  if (!contact && !chat) return null;
 
   const toggleMute = () => {
     const id = chat?._id;
@@ -181,9 +210,134 @@ export default function ContactProfile({ contact, chat, onClose, messages = [] }
             <div style={{ flex: 1, fontSize: 15, fontWeight: 500 }}>Report {isGroup ? 'group' : 'contact'}</div>
           </div>
           {isGroup && (
-            <div className="cp-item" style={{ color: '#ff4444' }} onClick={() => toast.success('You have exited the group.')}>
+            <div
+              className="cp-item"
+              style={{ color: '#ff4444', opacity: exitingGroup ? 0.6 : 1, pointerEvents: exitingGroup ? 'none' : 'auto' }}
+              onClick={() => setShowExitConfirmation(true)}
+            >
               <span style={{ fontSize: 20 }}>🚪</span>
-              <div style={{ flex: 1, fontSize: 15, fontWeight: 500 }}>Exit group</div>
+              <div style={{ flex: 1, fontSize: 15, fontWeight: 500 }}>
+                {exitingGroup ? 'Exiting group…' : 'Exit group'}
+              </div>
+            </div>
+          )}
+
+          {showExitConfirmation && (
+            <div
+              role="presentation"
+              onClick={() => !exitingGroup && setShowExitConfirmation(false)}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 100000,
+                background: 'rgba(2, 8, 18, 0.82)',
+                backdropFilter: 'blur(10px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 20,
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="exit-group-title"
+                aria-describedby="exit-group-description"
+                onClick={(event) => event.stopPropagation()}
+                style={{
+                  width: 'min(420px, 100%)',
+                  background: 'var(--bg-card)',
+                  border: '1px solid rgba(255,255,255,0.11)',
+                  borderRadius: 24,
+                  padding: 28,
+                  boxShadow: '0 28px 80px rgba(0,0,0,0.65)',
+                  animation: 'exitCardIn 0.22s ease-out',
+                  textAlign: 'center',
+                }}
+              >
+                <style>{`
+                  @keyframes exitCardIn {
+                    from { opacity: 0; transform: scale(.94) translateY(10px); }
+                    to { opacity: 1; transform: scale(1) translateY(0); }
+                  }
+                `}</style>
+
+                <div style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: 22,
+                  margin: '0 auto 20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(255,68,68,0.13)',
+                  border: '1px solid rgba(255,68,68,0.28)',
+                  fontSize: 34,
+                }}>
+                  🚪
+                </div>
+
+                <h2 id="exit-group-title" style={{
+                  margin: 0,
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 22,
+                  fontWeight: 800,
+                  color: 'var(--text)',
+                }}>
+                  Exit “{name}”?
+                </h2>
+
+                <p id="exit-group-description" style={{
+                  margin: '12px 0 26px',
+                  color: 'var(--text-dim)',
+                  fontSize: 14,
+                  lineHeight: 1.65,
+                }}>
+                  You will leave this group and stop receiving its messages. You can join again only if you are invited back.
+                </p>
+
+                <div style={{ display: 'flex', gap: 12 }}>
+                  <button
+                    type="button"
+                    disabled={exitingGroup}
+                    onClick={() => setShowExitConfirmation(false)}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      borderRadius: 12,
+                      border: '1px solid var(--border2)',
+                      background: 'rgba(255,255,255,0.06)',
+                      color: 'var(--text)',
+                      cursor: exitingGroup ? 'not-allowed' : 'pointer',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      opacity: exitingGroup ? 0.6 : 1,
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exitingGroup}
+                    onClick={handleExitGroup}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      borderRadius: 12,
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #ff4d4d, #d93636)',
+                      color: '#fff',
+                      cursor: exitingGroup ? 'not-allowed' : 'pointer',
+                      fontSize: 14,
+                      fontWeight: 800,
+                      boxShadow: '0 8px 22px rgba(255,68,68,0.28)',
+                      opacity: exitingGroup ? 0.72 : 1,
+                    }}
+                  >
+                    {exitingGroup ? 'Exiting…' : 'Exit group'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

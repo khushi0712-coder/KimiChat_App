@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import EmojiPicker from 'emoji-picker-react';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
-import { getSocket } from '../../utils/socket';
+import { getSocket, initSocket } from '../../utils/socket';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import { toast } from 'react-hot-toast';
@@ -504,7 +504,7 @@ export default function GlobalChat() {
   const [msgSearchQuery, setMsgSearchQuery] = useState('');
   const [pickerTab, setPickerTab] = useState('emoji');
   const endRef = useRef(null);
-  const socket = getSocket();
+  const socket = getSocket() || initSocket(user?._id);
   const fileInputRef = useRef(null);
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
@@ -616,10 +616,11 @@ export default function GlobalChat() {
     setLoading(false);
   };
 
-  const handleNewMsg = (msg) => {
+  const handleNewMsg = (payload) => {
+    const msg = payload.message || payload;
     setMessages(prev => {
       if (prev.some(m => m._id === msg._id)) return prev;
-      return [...prev, msg];
+      return [...prev.filter(m => m._id !== payload.clientMessageId), msg];
     });
   };
 
@@ -707,8 +708,9 @@ export default function GlobalChat() {
     if (!content || !user || !activeRoom) return;
     if (!overrideContent) setInput('');
     
+    const clientMessageId = `global-${Date.now()}-${Math.random()}`;
     const tempMsg = {
-      _id: Date.now().toString(),
+      _id: clientMessageId,
       content,
       sender: user,
       room: activeRoom.id,
@@ -717,11 +719,22 @@ export default function GlobalChat() {
     setMessages(prev => [...prev, tempMsg]);
 
     if (socket) {
-      socket.emit('global:message', { room: activeRoom.id, content, senderId: user._id });
+      socket.emit('global:message', {
+        room: activeRoom.id,
+        content,
+        senderId: user._id,
+        clientMessageId,
+      });
     } else {
       try {
-        await api.post(`/global/${activeRoom.id}/messages`, { content });
-      } catch {}
+        const response = await api.post(`/global/${activeRoom.id}/messages`, { content, clientMessageId });
+        setMessages(prev => prev.map(message =>
+          message._id === clientMessageId ? response.data.message : message
+        ));
+      } catch (error) {
+        setMessages(prev => prev.filter(message => message._id !== clientMessageId));
+        toast.error(error.response?.data?.message || 'Failed to send message');
+      }
     }
   };
 

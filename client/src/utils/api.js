@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 let serverBase = import.meta.env.VITE_SERVER_URL || 'https://kimichat-app.onrender.com';
+serverBase = serverBase.replace(/\/+$/, '');
 
 // Self-healing: If we are not in a known development environment, but URL is localhost or internal IP, switch to production
 if (typeof window !== 'undefined') {
@@ -20,10 +21,31 @@ const isNative = typeof window !== 'undefined' && (
   window.location.protocol === 'capacitor:'
 );
 
+const useDirectBackend = isNative || import.meta.env.PROD;
+
 const api = axios.create({
-  baseURL: isNative ? `${serverBase}/api` : '/api',
+  baseURL: useDirectBackend ? `${serverBase}/api` : '/api',
   withCredentials: true,
 });
+
+const pendingGets = new Map();
+const originalGet = api.get.bind(api);
+
+api.get = (url, config = {}) => {
+  if (config.signal || config.forceFresh) {
+    const { forceFresh, ...requestConfig } = config;
+    return originalGet(url, requestConfig);
+  }
+
+  const key = `${url}?${JSON.stringify(config.params || {})}`;
+  if (pendingGets.has(key)) return pendingGets.get(key);
+
+  const request = originalGet(url, config).finally(() => {
+    pendingGets.delete(key);
+  });
+  pendingGets.set(key, request);
+  return request;
+};
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('kimi_token') || localStorage.getItem('token');
@@ -39,7 +61,9 @@ api.interceptors.response.use(
       localStorage.removeItem('kimi_user');
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      if (typeof window !== 'undefined') window.location.href = '/auth';
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('kimichat:unauthorized'));
+      }
     }
     return Promise.reject(err);
   }

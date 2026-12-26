@@ -65,6 +65,10 @@ const server = http.createServer(app);
 app.set('io', null); 
 
 const CLIENT_URL = process.env.CLIENT_URL || 'https://kimi-chat-app.vercel.app/';
+const allowedOrigins = CLIENT_URL
+  .split(',')
+  .map((url) => url.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 const PORT = process.env.PORT || 5000;
 const NODE_ENV = process.env.NODE_ENV || 'development';
 
@@ -73,7 +77,7 @@ const NODE_ENV = process.env.NODE_ENV || 'development';
  
 const io = new Server(server, {
   cors: {
-    origin: CLIENT_URL,
+    origin: allowedOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
@@ -106,7 +110,7 @@ app.use(
  
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,  
-  max: 100,  
+  max: 500,
   message: {
     success: false,
     message: 'Too many requests from this IP, please try again later.',
@@ -114,8 +118,8 @@ const limiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => {
-     
     return (
+      NODE_ENV === 'development' ||
       req.path.includes('/callback') ||
       req.path.includes('/health')
     );
@@ -130,7 +134,7 @@ app.use('/api/', limiter);
  
 app.use(
   cors({
-    origin: CLIENT_URL,
+    origin: allowedOrigins,
     credentials: true,
     optionsSuccessStatus: 200,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],

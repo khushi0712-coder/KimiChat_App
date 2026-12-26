@@ -6,6 +6,11 @@ const User       = require('../models/User');
 const Chat       = require('../models/Chat');
 const { generateToken, protect } = require('../middleware/auth');
 
+const getClientBaseUrl = () => {
+  const configuredUrl = process.env.CLIENT_URL || 'https://kimi-chat-app.vercel.app';
+  return configuredUrl.split(',')[0].trim().replace(/\/+$/, '');
+};
+
  
 const mailer = nodemailer.createTransport({
   service: 'gmail',
@@ -177,13 +182,12 @@ router.get('/google/redirect',
 router.get('/google/callback',
   passport.authenticate('google', {
     session:         false,
-    failureRedirect: `${process.env.CLIENT_URL}/auth?error=google_failed`,
+    failureRedirect: `${getClientBaseUrl()}/#/auth?error=google_failed`,
   }),
   (req, res) => {
     const token = generateToken(req.user._id);
     console.log(`✅ Google OAuth success: ${req.user.email}`);
-    const clientUrl = process.env.CLIENT_URL || 'https://kimi-chat-app.vercel.app';
-    const baseUrl = clientUrl.endsWith('/') ? clientUrl.slice(0, -1) : clientUrl;
+    const baseUrl = getClientBaseUrl();
     res.redirect(`${baseUrl}/#/auth/callback?token=${token}`);
   }
 );
@@ -199,13 +203,12 @@ router.get('/github/redirect',
 router.get('/github/callback',
   passport.authenticate('github', {
     session:         false,
-    failureRedirect: `${process.env.CLIENT_URL}/auth?error=github_failed`,
+    failureRedirect: `${getClientBaseUrl()}/#/auth?error=github_failed`,
   }),
   (req, res) => {
     const token = generateToken(req.user._id);
     console.log(`✅ GitHub OAuth success: ${req.user.email}`);
-    const clientUrl = process.env.CLIENT_URL || 'https://kimi-chat-app.vercel.app';
-    const baseUrl = clientUrl.endsWith('/') ? clientUrl.slice(0, -1) : clientUrl;
+    const baseUrl = getClientBaseUrl();
     res.redirect(`${baseUrl}/#/auth/callback?token=${token}`);
   }
 );
@@ -218,13 +221,12 @@ router.get('/discord/redirect',
 router.get('/discord/callback',
   passport.authenticate('discord', {
     session:         false,
-    failureRedirect: `${process.env.CLIENT_URL}/auth?error=discord_failed`,
+    failureRedirect: `${getClientBaseUrl()}/#/auth?error=discord_failed`,
   }),
   (req, res) => {
     const token = generateToken(req.user._id);
     console.log(`✅ Discord OAuth success: ${req.user.email}`);
-    const clientUrl = process.env.CLIENT_URL || 'https://kimi-chat-app.vercel.app';
-    const baseUrl = clientUrl.endsWith('/') ? clientUrl.slice(0, -1) : clientUrl;
+    const baseUrl = getClientBaseUrl();
     res.redirect(`${baseUrl}/#/auth/callback?token=${token}`);
   }
 );

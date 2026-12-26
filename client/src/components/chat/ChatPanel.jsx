@@ -567,7 +567,17 @@ function AudioRecorder({ onSend, onCancel }) {
 
 export default function ChatPanel({ onStartCall }) {
   const { user } = useAuthStore();
-  const { chats, activeChat, messages, typing, fetchChats, fetchMessages, sendMessage, setActiveChat } = useChatStore();
+  const {
+    chats,
+    activeChat,
+    messages,
+    typing,
+    fetchChats,
+    fetchMessages,
+    sendMessage,
+    setActiveChat,
+    leaveGroup,
+  } = useChatStore();
 
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -726,6 +736,14 @@ export default function ChatPanel({ onStartCall }) {
   }, [input, activeChat, user, socket, sendMessage, attachedFile, attachedMedia]);
 
   const handleKeyDown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } };
+
+  const handleExitGroup = async (chatId) => {
+    const result = await leaveGroup(chatId);
+    if (!result.success) throw new Error(result.message);
+
+    setShowProfile(false);
+    toast.success('You have exited the group');
+  };
 
   
   const handleEmojiPick = em => {
@@ -1115,6 +1133,7 @@ export default function ChatPanel({ onStartCall }) {
           chat={activeChat}
           contact={getOtherUser(activeChat)}
           onClose={() => setShowProfile(false)}
+          onExitGroup={handleExitGroup}
           messages={activeMsgs}
         />
       )}

@@ -3,6 +3,8 @@ import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../context/authStore';
+import useChatStore from '../../context/chatStore';
+import { getSocket, initSocket } from '../../utils/socket';
 
 const CATEGORIES = ['All', 'Technology', 'Gaming', 'Art & Design', 'Music', 'Sports', 'Education', 'Business'];
 
@@ -19,6 +21,7 @@ const GRADIENT_MAP = {
 
 export default function CommunityPanel() {
   const { user, setUser } = useAuthStore();
+  const { fetchChats, openChat } = useChatStore();
   const [communities, setCommunities] = useState([]);
   const [selected, setSelected] = useState(null);
   const [category, setCategory] = useState('All');
@@ -31,10 +34,50 @@ export default function CommunityPanel() {
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(null);
   const [form, setForm] = useState({ name: '', description: '', emoji: '🏘️', category: 'Technology', privacy: 'public' });
+  const [joiningCommunity, setJoiningCommunity] = useState(false);
+  const [joinCelebration, setJoinCelebration] = useState(null);
   
   const fileRef = useRef(null);
 
   useEffect(() => { fetchCommunities(); }, [category, search]);
+
+  useEffect(() => {
+    if (!joinCelebration) return undefined;
+    const timer = setTimeout(() => setJoinCelebration(null), 2200);
+    return () => clearTimeout(timer);
+  }, [joinCelebration]);
+
+  useEffect(() => {
+    const socket = getSocket() || initSocket(user?._id);
+    if (!socket) return undefined;
+
+    const handleMembersUpdated = (update) => {
+      const communityId = String(update.communityId);
+
+      setCommunities(previous =>
+        previous.map(community =>
+          String(community._id) === communityId
+            ? { ...community, memberCount: update.memberCount, members: update.members }
+            : community
+        )
+      );
+
+      setSelected(previous =>
+        previous && String(previous._id) === communityId
+          ? { ...previous, memberCount: update.memberCount, members: update.members }
+          : previous
+      );
+
+      setFullDetail(previous =>
+        previous && String(previous._id) === communityId
+          ? { ...previous, memberCount: update.memberCount, members: update.members }
+          : previous
+      );
+    };
+
+    socket.on('community:members-updated', handleMembersUpdated);
+    return () => socket.off('community:members-updated', handleMembersUpdated);
+  }, [user?._id]);
 
   useEffect(() => {
     if (selected?._id) {
@@ -61,8 +104,10 @@ export default function CommunityPanel() {
   };
 
   const joinCommunity = async (id, name) => {
+    if (joiningCommunity) return;
+    setJoiningCommunity(true);
     try {
-      await api.post(`/community/${id}/join`);
+      const response = await api.post(`/community/${id}/join`);
       
       
       if (user) {
@@ -72,10 +117,39 @@ export default function CommunityPanel() {
         });
       }
       
-      toast.success(`Joined ${name}! ✨`);
+      await fetchChats({ forceFresh: true });
+      if (response.data.chat) openChat(response.data.chat);
       fetchCommunities();
       fetchFullDetail(id);
-    } catch (e) { toast.error(e.response?.data?.message || 'Failed to join'); }
+      setJoinCelebration(name);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Failed to join');
+    } finally {
+      setJoiningCommunity(false);
+    }
+  };
+
+  const leaveCommunity = async (id, name) => {
+    try {
+      await api.delete(`/community/${id}/leave`);
+
+      if (user) {
+        setUser({
+          ...user,
+          communities: (user.communities || []).filter(
+            communityId => String(communityId) !== String(id)
+          ),
+        });
+      }
+
+      await fetchChats();
+      fetchCommunities();
+      fetchFullDetail(id);
+      return true;
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Failed to leave community');
+      return false;
+    }
   };
 
   const handleFileChange = (e) => {
@@ -277,7 +351,9 @@ export default function CommunityPanel() {
         ) : (
           <CommunityDetail 
             community={fullDetail || selected} 
-            onJoin={() => joinCommunity(selected._id, selected.name)} 
+            onJoin={() => joinCommunity(selected._id, selected.name)}
+            onLeave={() => leaveCommunity(selected._id, selected.name)}
+            joiningCommunity={joiningCommunity}
             gradient={GRADIENT_MAP[selected.category] || GRADIENT_MAP.Other}
             activeTab={activeTab}
             setActiveTab={setActiveTab}
@@ -389,12 +465,52 @@ export default function CommunityPanel() {
           </div>
         </div>
       )}
+
+      {joinCelebration && (
+        <JoinCelebration
+          communityName={joinCelebration}
+          onClose={() => setJoinCelebration(null)}
+        />
+      )}
+
     </div>
   );
 }
 
-function CommunityDetail({ community, onJoin, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
-  const isAdmin = community.admins?.some(a => a === currentUser?._id) || community.creator?._id === currentUser?._id;
+function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
+  const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
+  const [leavingCommunity, setLeavingCommunity] = useState(false);
+
+  useEffect(() => {
+    if (!showLeaveConfirmation) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !leavingCommunity) {
+        setShowLeaveConfirmation(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showLeaveConfirmation, leavingCommunity]);
+
+  const handleConfirmLeave = async () => {
+    if (leavingCommunity) return;
+    setLeavingCommunity(true);
+    const success = await onLeave();
+    setLeavingCommunity(false);
+    if (success) setShowLeaveConfirmation(false);
+  };
+
+  const currentUserId = currentUser?._id ? String(currentUser._id) : '';
+  const creatorId = community.creator?._id ? String(community.creator._id) : String(community.creator || '');
+  const isAdmin = community.admins?.some(admin =>
+    String(admin?._id || admin) === currentUserId
+  ) || creatorId === currentUserId;
+  const isMember = (community.members || []).some(member =>
+    String(member?._id || member) === currentUserId
+  );
+  const isCreator = creatorId === currentUserId;
+  const canLeave = isMember && !isCreator;
+  const memberCount = community.members?.length || community.memberCount || 0;
   
   return (
     <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -419,14 +535,14 @@ function CommunityDetail({ community, onJoin, gradient, activeTab, setActiveTab,
             <div style={{ fontSize: 14, color: 'rgba(255,255,255,.9)', marginTop: 6, fontWeight: 500 }}>
               <span style={{ background: 'rgba(255,255,255,.2)', padding: '3px 10px', borderRadius: 20 }}>{community.category}</span>
               <span style={{ margin: '0 10px' }}>•</span>
-              <span style={{ fontWeight: 700 }}>{community.memberCount || 0}</span> members
+              <span style={{ fontWeight: 700 }}>{memberCount}</span> members
             </div>
           </div>
         </div>
         
         <div style={{ position: 'absolute', top: 32, right: 32, display: 'flex', gap: 12 }}>
-           <button onClick={onJoin} style={{ padding: '12px 28px', background: '#fff', border: 'none', borderRadius: 12, color: '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: 'pointer', transition: 'all .2s' }} onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05)'} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
-             Join Community
+           <button onClick={canLeave ? () => setShowLeaveConfirmation(true) : isMember ? undefined : onJoin} disabled={(isCreator && isMember) || joiningCommunity} style={{ padding: '12px 28px', background: canLeave ? 'rgba(255,68,68,.15)' : '#fff', border: canLeave ? '1px solid rgba(255,68,68,.5)' : 'none', borderRadius: 12, color: canLeave ? '#ff6b6b' : '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: (isCreator && isMember) || joiningCommunity ? 'default' : 'pointer', transition: 'all .2s', opacity: (isCreator && isMember) || joiningCommunity ? 0.7 : 1 }} onMouseEnter={e => { if (!((isCreator && isMember) || joiningCommunity)) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
+             {isCreator && isMember ? 'Community Owner' : joiningCommunity ? 'Joining…' : canLeave ? 'Leave Community' : 'Join Community'}
            </button>
         </div>
       </div>
@@ -632,10 +748,203 @@ function CommunityDetail({ community, onJoin, gradient, activeTab, setActiveTab,
            </div>
         )}
       </div>
+      {showLeaveConfirmation && (
+        <LeaveCommunityConfirmation
+          communityName={community.name}
+          leaving={leavingCommunity}
+          onCancel={() => setShowLeaveConfirmation(false)}
+          onConfirm={handleConfirmLeave}
+        />
+      )}
     </div>
   );
 }
 
+function JoinCelebration({ communityName, onClose }) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Joined ${communityName}`}
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 100000,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'rgba(2,8,18,.68)',
+        backdropFilter: 'blur(9px)',
+        padding: 20,
+      }}
+    >
+      <style>{`
+        @keyframes joinCardIn {
+          from { opacity:0; transform:scale(.78) translateY(24px); }
+          55% { transform:scale(1.04) translateY(-4px); }
+          to { opacity:1; transform:scale(1) translateY(0); }
+        }
+        @keyframes joinCheckPop {
+          0% { transform:scale(.2) rotate(-25deg); opacity:0; }
+          70% { transform:scale(1.16) rotate(4deg); opacity:1; }
+          100% { transform:scale(1) rotate(0); opacity:1; }
+        }
+        @keyframes joinRing {
+          0% { transform:scale(.55); opacity:.8; }
+          100% { transform:scale(1.7); opacity:0; }
+        }
+        @keyframes joinConfetti {
+          0% { transform:translateY(-36px) rotate(0); opacity:0; }
+          15% { opacity:1; }
+          100% { transform:translateY(310px) rotate(540deg); opacity:0; }
+        }
+      `}</style>
+      <div
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          position: 'relative',
+          width: 'min(390px, 100%)',
+          padding: '34px 30px',
+          borderRadius: 28,
+          overflow: 'hidden',
+          textAlign: 'center',
+          background: 'var(--bg-card)',
+          border: '1px solid rgba(0,201,177,.32)',
+          boxShadow: '0 32px 90px rgba(0,0,0,.68), 0 0 42px rgba(0,201,177,.16)',
+          animation: 'joinCardIn .55s cubic-bezier(.34,1.56,.64,1)',
+        }}
+      >
+        {Array.from({ length: 14 }, (_, index) => (
+          <span
+            key={index}
+            style={{
+              position: 'absolute',
+              top: -20,
+              left: `${5 + index * 7}%`,
+              width: index % 3 === 0 ? 8 : 6,
+              height: index % 3 === 0 ? 14 : 8,
+              borderRadius: index % 2 ? '50%' : 2,
+              background: ['var(--teal)', 'var(--blue)', '#ffd166', '#ff6b6b'][index % 4],
+              animation: `joinConfetti 1.55s ${index * .045}s ease-in forwards`,
+            }}
+          />
+        ))}
+        <div style={{ position: 'relative', width: 86, height: 86, margin: '0 auto 22px' }}>
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: '50%',
+            border: '2px solid rgba(0,201,177,.55)',
+            animation: 'joinRing 1.25s ease-out infinite',
+          }} />
+          <div style={{
+            position: 'relative',
+            width: 86,
+            height: 86,
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'linear-gradient(135deg,var(--teal),var(--blue))',
+            color: '#fff',
+            fontSize: 40,
+            fontWeight: 900,
+            boxShadow: '0 14px 36px rgba(0,201,177,.35)',
+            animation: 'joinCheckPop .55s .12s cubic-bezier(.34,1.56,.64,1) both',
+          }}>
+            ✓
+          </div>
+        </div>
+        <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 900 }}>
+          Welcome to {communityName}!
+        </h2>
+        <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', fontSize: 14, lineHeight: 1.6 }}>
+          You joined the community. Its group chat is now available in Messages.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function LeaveCommunityConfirmation({ communityName, leaving, onCancel, onConfirm }) {
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !leaving) onCancel();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [leaving, onCancel]);
+
+  return (
+    <div
+      role="presentation"
+      onClick={() => !leaving && onCancel()}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 100000,
+        background: 'rgba(2,8,18,.82)',
+        backdropFilter: 'blur(10px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="leave-community-title"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          width: 'min(420px,100%)',
+          background: 'var(--bg-card)',
+          border: '1px solid rgba(255,255,255,.11)',
+          borderRadius: 24,
+          padding: 28,
+          textAlign: 'center',
+          boxShadow: '0 28px 80px rgba(0,0,0,.65)',
+          animation: 'leaveCardIn .22s ease-out',
+        }}
+      >
+        <style>{`
+          @keyframes leaveCardIn {
+            from { opacity:0; transform:scale(.94) translateY(10px); }
+            to { opacity:1; transform:scale(1) translateY(0); }
+          }
+
+        `}</style>
+        <div style={{
+          width: 72,
+          height: 72,
+          margin: '0 auto 20px',
+          borderRadius: 22,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'rgba(255,68,68,.13)',
+          border: '1px solid rgba(255,68,68,.28)',
+          fontSize: 34,
+        }}>🚪</div>
+        <h2 id="leave-community-title" style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800 }}>
+          Leave “{communityName}”?
+        </h2>
+        <p style={{ margin: '12px 0 26px', color: 'var(--text-dim)', fontSize: 14, lineHeight: 1.65 }}>
+          You will leave this community and its group chat. You can rejoin later from the community list.
+        </p>
+        <div style={{ display: 'flex', gap: 12 }}>
+          <button type="button" disabled={leaving} onClick={onCancel} style={{ flex: 1, padding: '12px 16px', borderRadius: 12, border: '1px solid var(--border2)', background: 'rgba(255,255,255,.06)', color: 'var(--text)', fontWeight: 700, cursor: leaving ? 'not-allowed' : 'pointer', opacity: leaving ? .6 : 1 }}>
+            Cancel
+          </button>
+          <button type="button" disabled={leaving} onClick={onConfirm} style={{ flex: 1, padding: '12px 16px', borderRadius: 12, border: 'none', background: 'linear-gradient(135deg,#ff4d4d,#d93636)', color: '#fff', fontWeight: 800, cursor: leaving ? 'not-allowed' : 'pointer', boxShadow: '0 8px 22px rgba(255,68,68,.28)', opacity: leaving ? .72 : 1 }}>
+            {leaving ? 'Leaving…' : 'Leave community'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const roomCardStyle = { padding: 16, background: 'var(--bg-card2)', border: '1px solid var(--border2)', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 12 };
 const roomIconStyle = { width: 42, height: 42, borderRadius: 12, background: 'var(--bg-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, flexShrink: 0 };

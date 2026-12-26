@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
@@ -148,7 +148,6 @@ export default function Sidebar(props) {
   const location = useLocation();
   const { user } = useAuthStore();
   const { unread } = useChatStore();
-  const [logoError, setLogoError] = useState(false);
 
   
   const totalUnread = useMemo(() => {
@@ -219,28 +218,19 @@ export default function Sidebar(props) {
         }}
         aria-label="Go to messages"
         style={{ cursor: 'pointer' }}>
-        {!logoError && user?.avatar ? (
-          <img
-            src={user.avatar}
-            alt="KimiChat Logo"
-            className={styles.logoImg}
-            onError={() => setLogoError(true)}
-          />
-        ) : (
-          <div className={styles.logoFallback} aria-hidden="true">
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#fff"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </div>
-        )}
+        <div className={styles.logoFallback} aria-hidden="true">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#fff"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        </div>
       </div>
 
       
@@ -345,7 +335,14 @@ export default function Sidebar(props) {
           onClick={handleProfileClick}
           aria-label={`Profile: ${user?.name || 'My Profile'}`}
           title={user?.name || 'My Profile'}>
-          <div className={styles.avatarRing}>
+          <div
+            className={styles.avatarRing}
+            style={{
+              borderColor: user?.avatarColor || '#00c9b1',
+              background: `linear-gradient(135deg, ${user?.avatarColor || '#00c9b1'}, var(--blue))`,
+              boxShadow: `0 0 14px ${user?.avatarColor || '#00c9b1'}55`,
+            }}
+          >
             {user?.avatar ? (
               <img
                 src={user.avatar}
@@ -356,7 +353,6 @@ export default function Sidebar(props) {
                   borderRadius: '50%',
                   objectFit: 'cover'
                 }}
-                onError={() => setLogoError(true)}
               />
             ) : (
               initials

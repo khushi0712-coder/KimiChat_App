@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
-import { getSocket } from '../../utils/socket';
+import { getSocket, initSocket } from '../../utils/socket';
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
@@ -89,8 +89,6 @@ export default function FriendsPanel({ onStartCall }) {
 
     try {
       await api.post(`/friends/request/${userId}`);
-      const socket = getSocket();
-      if (socket) socket.emit('friend:request', { targetUserId: userId });
       toast.success(`Request sent to ${userName}!`);
       setRandomUsers(prev => prev.filter(u => u._id !== userId));
     } catch (error) {
@@ -109,8 +107,6 @@ export default function FriendsPanel({ onStartCall }) {
 
     try {
       await api.post(`/friends/accept/${fromId}`);
-      const socket = getSocket();
-      if (socket) socket.emit('friend:accepted', { targetUserId: fromId });
       toast.success(`You are now friends with ${fromName}!`);
       setRequests(prev => prev.filter(r => r.from?._id !== fromId));
       await fetchFriends();
@@ -126,7 +122,7 @@ export default function FriendsPanel({ onStartCall }) {
       toast.error('Failed to accept request');
       console.error('Accept error:', error);
     }
-  }, [fetchFriends]);
+  }, [fetchFriends, user, setUser]);
 
   
   const rejectRequest = useCallback(async (fromId) => {
@@ -169,7 +165,7 @@ export default function FriendsPanel({ onStartCall }) {
     fetchRequests();
     fetchRandom();
 
-    const socket = getSocket();
+    const socket = getSocket() || initSocket(user?._id);
     if (!socket) return;
 
     const handleFriendRequest = ({ from }) => {
@@ -186,14 +182,36 @@ export default function FriendsPanel({ onStartCall }) {
       }
     };
 
+    const handleFriendRemoved = ({ userId }) => {
+      setFriends(previous => previous.filter(friend => String(friend._id) !== String(userId)));
+      if (user) {
+        setUser({
+          ...user,
+          friends: (user.friends || []).filter(friendId => String(friendId) !== String(userId)),
+        });
+      }
+    };
+
+    const handleUserStatus = ({ userId, isOnline, lastSeen }) => {
+      setFriends(previous => previous.map(friend =>
+        String(friend._id) === String(userId)
+          ? { ...friend, isOnline, lastSeen: lastSeen || friend.lastSeen }
+          : friend
+      ));
+    };
+
     socket.on('friend:request', handleFriendRequest);
     socket.on('friend:accepted', handleFriendAccepted);
+    socket.on('friend:removed', handleFriendRemoved);
+    socket.on('user:status', handleUserStatus);
 
     return () => {
       socket.off('friend:request', handleFriendRequest);
       socket.off('friend:accepted', handleFriendAccepted);
+      socket.off('friend:removed', handleFriendRemoved);
+      socket.off('user:status', handleUserStatus);
     };
-  }, [fetchFriends, fetchRequests, fetchRandom]);
+  }, [fetchFriends, fetchRequests, fetchRandom, user, setUser]);
 
   
   const filteredFriends = useMemo(() => {
@@ -719,6 +737,7 @@ function FriendCard({ user, subtitle, actions }) {
         src={user.avatar}
         size={48}
         online={user.isOnline}
+        gradient={`${user.avatarColor || '#00c9b1'},var(--blue)`}
         alt={user.name}
       />
 

@@ -36,6 +36,7 @@ const SOCIAL = [
 ];
 
 let SERVER_URL = import.meta.env.VITE_SERVER_URL || 'https://kimichat-app.onrender.com';
+SERVER_URL = SERVER_URL.replace(/\/+$/, '');
 
 if (typeof window !== 'undefined') {
   const hostname = window.location.hostname;
@@ -51,7 +52,7 @@ if (typeof window !== 'undefined') {
 export default function Auth() {
   const navigate             = useNavigate();
   const [searchParams]       = useSearchParams();
-  const { login, register, verifyOtp, setUser, loading } = useAuthStore();
+  const { login, register, verifyOtp, setSession, loading } = useAuthStore();
 
   const [mode,      setMode]      = useState('login');
   const [tab,       setTab]       = useState('email');
@@ -61,9 +62,12 @@ export default function Auth() {
   const [logoErr,   setLogoErr]   = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const otpRefs = useRef([]);
+  const oauthHandledRef = useRef(false);
 
   
   useEffect(() => {
+    if (oauthHandledRef.current) return;
+
     const token = searchParams.get('token');
     const error = searchParams.get('error');
 
@@ -77,27 +81,22 @@ export default function Auth() {
 
     
     if (token) {
+      oauthHandledRef.current = true;
       setOauthLoading(true);
 
       const finish = async () => {
         try {
-          
           localStorage.setItem('kimi_token', token);
 
-          
-          const res  = await fetch('/api/auth/me', {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const data = await res.json();
+          const res = await api.get('/auth/me');
+          const data = res.data;
+          if (!data.success || !data.user?._id) {
+            throw new Error(data.message || 'Failed to fetch profile');
+          }
 
-          if (!res.ok || !data.success) throw new Error(data.message || 'Failed to fetch profile');
-
-          
-          localStorage.setItem('kimi_user', JSON.stringify(data.user));
-          setUser(data.user);
-
+          setSession(token, data.user);
           toast.success(`Welcome${data.user?.name ? ', ' + data.user.name.split(' ')[0] : ''}! 🎉`);
-          navigate('/app', { replace: true });
+          navigate('/app/chats', { replace: true });
         } catch (err) {
           console.error('[OAuth callback]', err.message);
           toast.error(err.message || 'Sign-in failed. Try again.');
@@ -111,7 +110,7 @@ export default function Auth() {
 
       finish();
     }
-  }, []); 
+  }, [navigate, searchParams, setSession]);
 
     if (oauthLoading) {
     return (
@@ -175,7 +174,7 @@ export default function Auth() {
       const otpStr = otp.join('');
       if (otpStr.length < 6) return toast.error('Enter full 6-digit OTP');
       const r = await verifyOtp(form.phone, otpStr);
-      if (r.success) { toast.success('Welcome to KimiChat! 🎉'); navigate('/app'); }
+      if (r.success) { toast.success('Welcome to KimiChat! 🎉'); navigate('/app/chats'); }
       else toast.error(r.message);
       return;
     }
@@ -184,12 +183,12 @@ export default function Auth() {
       if (!form.name || !form.email || !form.password || !form.username)
         return toast.error('All fields are required');
       const r = await register({ name:form.name, email:form.email, password:form.password, username:form.username });
-      if (r.success) { toast.success('Account created! 🎉'); navigate('/app'); }
+      if (r.success) { toast.success('Account created! 🎉'); navigate('/app/chats'); }
       else toast.error(r.message);
     } else {
       if (!form.email || !form.password) return toast.error('Enter email & password');
       const r = await login(form.email, form.password);
-      if (r.success) { toast.success('Welcome back! 👋'); navigate('/app'); }
+      if (r.success) { toast.success('Welcome back! 👋'); navigate('/app/chats'); }
       else toast.error(r.message);
     }
   };

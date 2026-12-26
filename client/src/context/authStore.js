@@ -2,11 +2,39 @@ import { create } from 'zustand';
 import api from '../utils/api';
 import { initSocket, disconnectSocket } from '../utils/socket';
 
+let initializationPromise = null;
+
+const readStoredUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem('kimi_user') || localStorage.getItem('user') || 'null');
+  } catch (_) {
+    return null;
+  }
+};
+
+const readStoredToken = () =>
+  localStorage.getItem('kimi_token') || localStorage.getItem('token') || null;
+
+const persistSession = (token, user) => {
+  localStorage.setItem('kimi_token', token);
+  localStorage.setItem('token', token);
+  localStorage.setItem('kimi_user', JSON.stringify(user));
+  localStorage.setItem('user', JSON.stringify(user));
+};
+
+const clearStoredSession = () => {
+  localStorage.removeItem('kimi_token');
+  localStorage.removeItem('kimi_user');
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+};
+
 const useAuthStore = create((set, get) => ({
-  user: JSON.parse(localStorage.getItem('kimi_user') || localStorage.getItem('user') || 'null'),
-  token: localStorage.getItem('kimi_token') || localStorage.getItem('token') || null,
+  user: readStoredUser(),
+  token: readStoredToken(),
   loading: false,
   error: null,
+  initialized: false,
 
   setUser: (user) => {
     localStorage.setItem('kimi_user', JSON.stringify(user));
@@ -14,17 +42,34 @@ const useAuthStore = create((set, get) => ({
     set({ user });
   },
 
+  setSession: (token, user) => {
+    if (!token || !user?._id) {
+      throw new Error('Invalid authentication response');
+    }
+
+    persistSession(token, user);
+    initSocket(user._id);
+    set({ token, user, loading: false, error: null, initialized: true });
+  },
+
+  clearSession: () => {
+    clearStoredSession();
+    disconnectSocket();
+    set({
+      user: null,
+      token: null,
+      loading: false,
+      error: null,
+      initialized: true,
+    });
+  },
+
   register: async (data) => {
     set({ loading: true, error: null });
     try {
       const res = await api.post('/auth/register', data);
       const { token, user } = res.data;
-      localStorage.setItem('kimi_token', token);
-      localStorage.setItem('token', token);
-      localStorage.setItem('kimi_user', JSON.stringify(user));
-      localStorage.setItem('user', JSON.stringify(user));
-      initSocket(user._id);
-      set({ token, user, loading: false });
+      get().setSession(token, user);
       return { success: true };
     } catch (err) {
       const msg = err.response?.data?.message || 'Registration failed';
@@ -38,12 +83,7 @@ const useAuthStore = create((set, get) => ({
     try {
       const res = await api.post('/auth/login', { email, password });
       const { token, user } = res.data;
-      localStorage.setItem('kimi_token', token);
-      localStorage.setItem('token', token);
-      localStorage.setItem('kimi_user', JSON.stringify(user));
-      localStorage.setItem('user', JSON.stringify(user));
-      initSocket(user._id);
-      set({ token, user, loading: false });
+      get().setSession(token, user);
       return { success: true };
     } catch (err) {
       const msg = err.response?.data?.message || 'Login failed';
@@ -57,12 +97,7 @@ const useAuthStore = create((set, get) => ({
     try {
       const res = await api.post('/auth/verify-otp', { phone, otp });
       const { token, user } = res.data;
-      localStorage.setItem('kimi_token', token);
-      localStorage.setItem('token', token);
-      localStorage.setItem('kimi_user', JSON.stringify(user));
-      localStorage.setItem('user', JSON.stringify(user));
-      initSocket(user._id);
-      set({ token, user, loading: false });
+      get().setSession(token, user);
       return { success: true };
     } catch (err) {
       const msg = err.response?.data?.message || 'OTP verification failed';
@@ -72,18 +107,45 @@ const useAuthStore = create((set, get) => ({
   },
 
   logout: async () => {
-    try { await api.post('/auth/logout'); } catch (_) {}
-    localStorage.removeItem('kimi_token');
-    localStorage.removeItem('kimi_user');
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    disconnectSocket();
-    set({ user: null, token: null });
+    let result = { success: true };
+    try {
+      await api.post('/auth/logout');
+    } catch (err) {
+      result = {
+        success: false,
+        message: err.response?.data?.message || 'Logout request failed',
+      };
+    }
+    get().clearSession();
+    return result;
   },
 
   initAuth: () => {
-    const user = get().user;
-    if (user) initSocket(user._id);
+    if (initializationPromise) return initializationPromise;
+
+    initializationPromise = (async () => {
+      const token = readStoredToken();
+      if (!token) {
+        get().clearSession();
+        return false;
+      }
+
+      try {
+        const res = await api.get('/auth/me');
+        const { success, user } = res.data;
+        if (!success || !user?._id) {
+          throw new Error('Invalid session response');
+        }
+
+        get().setSession(token, user);
+        return true;
+      } catch (_) {
+        get().clearSession();
+        return false;
+      }
+    })();
+
+    return initializationPromise;
   },
 }));
 

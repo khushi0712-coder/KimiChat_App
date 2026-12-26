@@ -4,6 +4,23 @@ const Community = require('../models/Community');
 const Chat = require('../models/Chat');
 const { protect } = require('../middleware/auth');
 const upload = require('../config/multer');
+const { ensureCommunityChat } = require('../services/communityChatService');
+
+const emitCommunityMembersUpdated = async (req, community, action, affectedUserId) => {
+  const io = req.app.get('io');
+  if (!io) return;
+
+  await community.populate('members', 'name username avatar isOnline');
+  const members = community.members.map(member => member.toObject ? member.toObject() : member);
+
+  io.emit('community:members-updated', {
+    communityId: community._id.toString(),
+    memberCount: members.length,
+    members,
+    action,
+    affectedUserId: affectedUserId ? affectedUserId.toString() : null,
+  });
+};
  
 router.get('/', protect, async (req, res) => {
   try {
@@ -17,7 +34,13 @@ router.get('/', protect, async (req, res) => {
       .sort({ memberCount: -1 })
       .limit(30);
 
-    res.json({ success: true, communities });
+    const normalized = communities.map(community => {
+      const data = community.toObject();
+      data.memberCount = community.members.length;
+      return data;
+    });
+
+    res.json({ success: true, communities: normalized });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -84,7 +107,7 @@ router.post('/:id/join', protect, async (req, res) => {
     const community = await Community.findById(req.params.id);
     if (!community) return res.status(404).json({ success: false, message: 'Not found' });
 
-    if (community.members.includes(req.user._id)) {
+    if (community.members.some(id => id.toString() === req.user._id.toString())) {
       return res.status(400).json({ success: false, message: 'Already a member' });
     }
 
@@ -92,11 +115,99 @@ router.post('/:id/join', protect, async (req, res) => {
     community.memberCount = community.members.length;
     await community.save();
 
-    if (community.chat) {
-      await Chat.findByIdAndUpdate(community.chat, { $addToSet: { participants: req.user._id } });
+    const communityChat = await ensureCommunityChat(community);
+
+    await emitCommunityMembersUpdated(req, community, 'joined', req.user._id);
+
+    res.json({
+      success: true,
+      message: 'Joined community',
+      chat: communityChat,
+      memberCount: community.memberCount,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/:id/leave', protect, async (req, res) => {
+  try {
+    const community = await Community.findById(req.params.id);
+    if (!community) {
+      return res.status(404).json({ success: false, message: 'Community not found' });
     }
 
-    res.json({ success: true, message: 'Joined community' });
+    const userId = req.user._id.toString();
+    const isMember = community.members.some(id => id.toString() === userId);
+    if (!isMember) {
+      return res.status(400).json({ success: false, message: 'You are not a member of this community' });
+    }
+
+    if (community.creator.toString() === userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'The community creator cannot leave. Transfer ownership or delete the community.',
+      });
+    }
+
+    community.members = community.members.filter(id => id.toString() !== userId);
+    community.admins = community.admins.filter(id => id.toString() !== userId);
+    community.memberCount = community.members.length;
+    await community.save();
+
+    let communityChat = null;
+    let chatRemainingParticipants = [];
+    let chatRemainingAdmins = [];
+    if (community.chat) {
+      communityChat = await Chat.findById(community.chat);
+      if (communityChat) {
+        chatRemainingParticipants = communityChat.participants
+          .map(id => id.toString())
+          .filter(id => id !== userId);
+
+        chatRemainingAdmins = (communityChat.admins || [])
+          .map(id => id.toString())
+          .filter(id => id !== userId && chatRemainingParticipants.includes(id));
+
+        if (chatRemainingAdmins.length === 0 && chatRemainingParticipants.length > 0) {
+          chatRemainingAdmins = [chatRemainingParticipants[0]];
+        }
+
+        await Chat.findByIdAndUpdate(communityChat._id, {
+          $pull: { participants: req.user._id },
+          $set: { admins: chatRemainingAdmins },
+        });
+      }
+    }
+    if (community.rooms?.length) {
+      await Chat.updateMany(
+        { _id: { $in: community.rooms } },
+        { $pull: { participants: req.user._id, admins: req.user._id } }
+      );
+    }
+
+    await emitCommunityMembersUpdated(req, community, 'left', req.user._id);
+
+    const io = req.app.get('io');
+    if (io && communityChat) {
+      io.to(`chat:${communityChat._id}`).emit('chat:member-left', {
+        chatId: communityChat._id.toString(),
+        userId,
+        userName: req.user.name,
+        participants: chatRemainingParticipants,
+        admins: chatRemainingAdmins,
+      });
+      io.to(`user:${userId}`).emit('chat:removed', {
+        chatId: communityChat._id.toString(),
+        reason: 'left_community',
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'You left the community',
+      memberCount: community.memberCount,
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -115,7 +226,7 @@ router.post('/:id/add-member', protect, async (req, res) => {
     const userToAdd = await User.findOne({ username });
     if (!userToAdd) return res.status(404).json({ success: false, message: 'User not found' });
 
-    if (community.members.includes(userToAdd._id)) {
+    if (community.members.some(id => id.toString() === userToAdd._id.toString())) {
       return res.status(400).json({ success: false, message: 'Already a member' });
     }
 
@@ -126,6 +237,8 @@ router.post('/:id/add-member', protect, async (req, res) => {
     if (community.chat) {
       await Chat.findByIdAndUpdate(community.chat, { $addToSet: { participants: userToAdd._id } });
     }
+
+    await emitCommunityMembersUpdated(req, community, 'added', userToAdd._id);
 
     res.json({ success: true, message: 'User added' });
   } catch (err) {
@@ -141,6 +254,8 @@ router.get('/:id', protect, async (req, res) => {
       .populate('members', 'name username avatar isOnline')
       .populate('rooms', 'name lastMessage participants');
     if (!community) return res.status(404).json({ success: false, message: 'Not found' });
+
+    community.memberCount = community.members.length;
     res.json({ success: true, community });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -167,6 +282,8 @@ router.post('/:id/kick/:userId', protect, async (req, res) => {
     if (community.rooms?.length) {
       await Chat.updateMany({ _id: { $in: community.rooms } }, { $pull: { participants: req.params.userId } });
     }
+
+    await emitCommunityMembersUpdated(req, community, 'removed', req.params.userId);
 
     res.json({ success: true, message: 'Member removed' });
   } catch (err) {

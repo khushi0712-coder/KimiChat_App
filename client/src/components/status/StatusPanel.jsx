@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import useAuthStore from '../../context/authStore';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import { toast } from 'react-hot-toast';
+import { getSocket, initSocket } from '../../utils/socket';
 
 const BG_OPTIONS = [
   'linear-gradient(135deg,#00c9b1,#1a8cff)',
@@ -31,6 +32,27 @@ const REACTION_TYPES = [
   { emoji: '👏', name: 'clap', label: 'Wow' },
 ];
 
+const getReactionUserId = (reaction) =>
+  reaction?.user?._id?.toString()
+  || reaction?.user?.toString()
+  || reaction?.userId?.toString()
+  || '';
+
+const buildReactionCounts = (reactionItems, currentUserId) => {
+  const counts = {};
+  const meId = currentUserId?.toString();
+
+  (reactionItems || []).forEach(reaction => {
+    const reactionUserId = getReactionUserId(reaction);
+    if (meId && reactionUserId === meId) return;
+    if (reaction?.type) {
+      counts[reaction.type] = (counts[reaction.type] || 0) + 1;
+    }
+  });
+
+  return counts;
+};
+
 export default function StatusPanel() {
   const { user } = useAuthStore();
   const [statusGroups, setStatusGroups] = useState([]);
@@ -58,12 +80,160 @@ export default function StatusPanel() {
     return () => { delete window.fetchStatuses; };
   }, []);
 
+  useEffect(() => {
+    const socket = getSocket() || initSocket(user?._id);
+    if (!socket) return undefined;
+
+    const handleStatusViewed = ({ statusId, viewer, viewedAt }) => {
+      if (!statusId || !viewer?._id) return;
+
+      const updateStatus = (status) => {
+        if (String(status._id) !== String(statusId)) return status;
+        const existingRecord = (status.viewRecords || []).some(record =>
+          String(record.user?._id || record.user) === String(viewer._id)
+        );
+        if (existingRecord) return status;
+
+        return {
+          ...status,
+          views: [...(status.views || []), viewer],
+          viewRecords: [
+            ...(status.viewRecords || []),
+            { user: viewer, viewedAt },
+          ],
+        };
+      };
+
+      setStatusGroups(previous =>
+        previous.map(group => ({
+          ...group,
+          statuses: group.statuses.map(updateStatus),
+        }))
+      );
+
+      setViewing(previous => {
+        if (!previous) return previous;
+        return {
+          ...previous,
+          group: {
+            ...previous.group,
+            statuses: previous.group.statuses.map(updateStatus),
+          },
+        };
+      });
+    };
+
+    const handleStatusNew = (status) => {
+      if (!status?._id) return;
+      const ownerId = String(status.userId?._id || status.userId || '');
+
+      setStatusGroups(previous => {
+        const existing = previous.some(group =>
+          String(group.user?._id) === ownerId
+        );
+
+        if (existing) {
+          return previous.map(group =>
+            String(group.user?._id) === ownerId
+              ? {
+                  ...group,
+                  statuses: [
+                    status,
+                    ...group.statuses.filter(item =>
+                      String(item._id) !== String(status._id)
+                    ),
+                  ].sort((a, b) =>
+                    new Date(b.createdAt) - new Date(a.createdAt)
+                  ),
+                }
+              : group
+          );
+        }
+
+        return [
+          {
+            user: status.userId,
+            statuses: [status],
+          },
+          ...previous,
+        ];
+      });
+    };
+
+    const handleStatusUpdated = (status) => {
+      if (!status?._id) return;
+      const update = item => String(item._id) === String(status._id) ? status : item;
+
+      setStatusGroups(previous => previous.map(group => ({
+        ...group,
+        statuses: group.statuses.map(update),
+      })));
+      setViewing(previous => previous ? {
+        ...previous,
+        group: {
+          ...previous.group,
+          statuses: previous.group.statuses.map(update),
+        },
+      } : previous);
+    };
+
+    const handleStatusDeleted = ({ statusId }) => {
+      if (!statusId) return;
+      const remove = items => items.filter(item => String(item._id) !== String(statusId));
+
+      setStatusGroups(previous => previous
+        .map(group => ({ ...group, statuses: remove(group.statuses) }))
+        .filter(group => group.statuses.length > 0));
+      setViewing(previous => {
+        if (!previous) return previous;
+        const deletedIndex = previous.group.statuses.findIndex(
+          item => String(item._id) === String(statusId)
+        );
+        if (deletedIndex === previous.index) {
+          return null;
+        }
+        return {
+          ...previous,
+          index: deletedIndex >= 0 && deletedIndex < previous.index
+            ? previous.index - 1
+            : previous.index,
+          group: {
+            ...previous.group,
+            statuses: remove(previous.group.statuses),
+          },
+        };
+      });
+    };
+
+    socket.on('status:viewed', handleStatusViewed);
+    socket.on('status:new', handleStatusNew);
+    socket.on('status:updated', handleStatusUpdated);
+    socket.on('status:deleted', handleStatusDeleted);
+    return () => {
+      socket.off('status:viewed', handleStatusViewed);
+      socket.off('status:new', handleStatusNew);
+      socket.off('status:updated', handleStatusUpdated);
+      socket.off('status:deleted', handleStatusDeleted);
+    };
+  }, [user?._id]);
+
   const fetchStatuses = async () => {
     try {
       setError(null);
       const res = await api.get('/status');
       if (res.data.success) {
-        setStatusGroups(res.data.statusGroups || []);
+        const nextGroups = res.data.statusGroups || [];
+        setStatusGroups(nextGroups);
+        setViewing(previous => {
+          if (!previous) return previous;
+          const currentStatusId = previous.group.statuses[previous.index]?._id;
+          const stillActive = nextGroups.some(group =>
+            (group.statuses || []).some(status =>
+              String(status._id) === String(currentStatusId)
+            )
+          );
+          return stillActive ? previous : null;
+        });
       }
     } catch (err) {
       console.error('Error fetching statuses:', err);
@@ -74,6 +244,25 @@ export default function StatusPanel() {
       }
     }
   };
+
+  useEffect(() => {
+    const expiryTimes = statusGroups.flatMap(group =>
+      (group.statuses || []).map(status =>
+        new Date(status.createdAt).getTime() + 24 * 60 * 60 * 1000
+      )
+    );
+    const nextExpiry = expiryTimes
+      .filter(expiry => expiry > Date.now())
+      .sort((a, b) => a - b)[0];
+
+    if (!nextExpiry) return undefined;
+
+    const timer = setTimeout(() => {
+      fetchStatuses();
+    }, nextExpiry - Date.now() + 100);
+
+    return () => clearTimeout(timer);
+  }, [statusGroups]);
 
   const handleFileSelect = (type, file) => {
     if (!file) return;
@@ -159,13 +348,14 @@ export default function StatusPanel() {
     }
   };
 
-  const openViewer = (group, index = 0) => setViewing({ group, index });
+  const openViewer = (group, index = 0) =>
+    setViewing({ group, index, openedAt: Date.now() });
 
   const nextStatus = () => {
     if (!viewing) return;
     const { group, index } = viewing;
     if (index < group.statuses.length - 1) {
-      setViewing({ group, index: index + 1 });
+      setViewing({ group, index: index + 1, openedAt: Date.now() });
     } else {
       setViewing(null);
     }
@@ -175,7 +365,7 @@ export default function StatusPanel() {
     if (!viewing) return;
     const { group, index } = viewing;
     if (index > 0) {
-      setViewing({ group, index: index - 1 });
+      setViewing({ group, index: index - 1, openedAt: Date.now() });
     }
   };
 
@@ -241,6 +431,7 @@ export default function StatusPanel() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              lineHeight: 1,
               transition: 'transform 0.2s, box-shadow 0.2s',
               boxShadow: '0 4px 12px rgba(0, 201, 177, 0.2)',
             }}
@@ -314,12 +505,22 @@ export default function StatusPanel() {
                 {myGroup ? (
                    <div style={{ padding: 3, borderRadius: '50%', background: 'linear-gradient(135deg, var(--teal), var(--blue))', boxShadow: '0 0 10px rgba(0, 201, 177, 0.3)' }}>
                      <div style={{ padding: 2, borderRadius: '50%', background: 'var(--bg-card2)' }}>
-                       <Avatar name={user?.name} src={user?.avatar} size={44} />
+                       <Avatar
+                         name={user?.name}
+                         src={user?.avatar}
+                         size={44}
+                         gradient={`${user?.avatarColor || '#00c9b1'},var(--blue)`}
+                       />
                      </div>
                    </div>
                 ) : (
                   <div style={{ position: 'relative' }}>
-                    <Avatar name={user?.name} src={user?.avatar} size={48} />
+                    <Avatar
+                      name={user?.name}
+                      src={user?.avatar}
+                      size={48}
+                      gradient={`${user?.avatarColor || '#00c9b1'},var(--blue)`}
+                    />
                     <div
                       style={{
                         position: 'absolute',
@@ -358,29 +559,6 @@ export default function StatusPanel() {
                   {myGroup ? 'Tap to view updates' : 'Add to your story'}
                 </div>
               </div>
-              {myGroup && (
-                <button 
-                  onClick={(e) => { e.stopPropagation(); setShowAdd(true); }}
-                  style={{ 
-                    background: 'rgba(255,255,255,0.08)', 
-                    border: '1px solid var(--border2)', 
-                    borderRadius: 10, 
-                    width: 34, 
-                    height: 34, 
-                    color: 'var(--text)', 
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 18,
-                    transition: 'all 0.2s'
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.15)'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.08)'}
-                >
-                  +
-                </button>
-              )}
             </div>
           </div>
 
@@ -440,6 +618,7 @@ export default function StatusPanel() {
                           name={group.user?.name}
                           src={group.user?.avatar}
                           size={42}
+                          gradient={`${group.user?.avatarColor || '#00c9b1'},var(--blue)`}
                         />
                       </div>
                     </div>
@@ -565,6 +744,7 @@ export default function StatusPanel() {
           </div>
         ) : (
           <StatusViewer
+            key={`${currentStatus._id}-${viewing.openedAt || 0}`}
             status={currentStatus}
             user={viewing.group.user}
             total={viewing.group.statuses.length}
@@ -704,7 +884,7 @@ function AddStatusModal({
               transition: 'all 0.2s',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'rgba(255,255,255,.12)';
+              e.currentTarget.style.background = 'rgba(255,255,255,.15)';
             }}
             onMouseLeave={(e) => {
               e.currentTarget.style.background = 'rgba(255,255,255,.08)';
@@ -1567,18 +1747,77 @@ function StatusViewer({
   const [reactions, setReactions] = useState({});
   const [userReaction, setUserReaction] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showSeenBy, setShowSeenBy] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const [progress, setProgress] = useState(0);
+  const elapsedRef = useRef(0);
+  const startedAtRef = useRef(null);
+
+  useEffect(() => {
+    elapsedRef.current = 0;
+    startedAtRef.current = null;
+    setProgress(0);
+  }, [status?._id]);
+
+  useEffect(() => {
+    if (!status?._id || showSeenBy) {
+      if (startedAtRef.current !== null) {
+        elapsedRef.current += Date.now() - startedAtRef.current;
+        startedAtRef.current = null;
+      }
+      return undefined;
+    }
+
+    const duration = 8000;
+    startedAtRef.current = Date.now();
+    let finishTimer = null;
+    const interval = setInterval(() => {
+      const elapsed = elapsedRef.current + Date.now() - startedAtRef.current;
+      const nextProgress = Math.min(100, (elapsed / duration) * 100);
+      setProgress(nextProgress);
+
+      if (nextProgress >= 100) {
+        clearInterval(interval);
+        elapsedRef.current = duration;
+        startedAtRef.current = null;
+        finishTimer = setTimeout(onNext, 80);
+      }
+    }, 50);
+
+    return () => {
+      clearInterval(interval);
+      if (startedAtRef.current !== null) {
+        elapsedRef.current += Date.now() - startedAtRef.current;
+        startedAtRef.current = null;
+      }
+      if (finishTimer) clearTimeout(finishTimer);
+    };
+  }, [status?._id, showSeenBy, onNext]);
+
+  useEffect(() => {
+    const interval = setInterval(() => setClock(Date.now()), 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (!status) return;
-    const counts = {};
-    (status.reactions || []).forEach(r => {
-      const rId = r.user?._id || r.user; 
-      counts[r.type] = (counts[r.type] || 0) + 1;
-      if (rId === me?._id) setUserReaction(r.type);
-    });
-    setReactions(counts);
+    setShowSeenBy(false);
+  }, [status?._id]);
 
-    
+  useEffect(() => {
+    if (!status) return;
+    let currentReaction = null;
+    (status.reactions || []).forEach(r => {
+      if (getReactionUserId(r) === me?._id?.toString()) {
+        currentReaction = r.type;
+      }
+    });
+    setUserReaction(currentReaction);
+    setReactions(buildReactionCounts(status.reactions, me?._id));
+  }, [status?.reactions, me?._id]);
+
+  useEffect(() => {
+    if (!status) return;
     const myId = me?._id?.toString();
     const ownerId = status.userId?._id?.toString() || status.userId?.toString();
     
@@ -1594,13 +1833,10 @@ function StatusViewer({
       const res = await api.delete(`/status/${status._id}`);
       if (res.data.success) {
         setShowDeleteConfirm(false);
-        toast.success('Status deleted');
         onClose();
 
         if (typeof window.fetchStatuses === 'function') {
           window.fetchStatuses();
-        } else {
-          window.location.reload();
         }
       }
     } catch (err) {
@@ -1626,7 +1862,7 @@ function StatusViewer({
       const res = await api.put(`/status/${status._id}/reaction`, { reactionType: type });
       if (res.data.success) {
         setUserReaction(type);
-        setReactions(prev => ({ ...prev, [type]: (prev[type] || 0) + 1 }));
+        setReactions(buildReactionCounts(res.data.status?.reactions, me?._id));
       }
     } catch (err) {
       toast.error('Failed to react');
@@ -1640,6 +1876,12 @@ function StatusViewer({
 
 
   const hasReactions = Object.values(reactions).some((count) => count > 0);
+  const seenViewers = (status?.viewRecords?.length
+    ? status.viewRecords
+    : (status?.views || []).map(viewer => ({ user: viewer }))
+  ).slice().sort((a, b) =>
+    new Date(b?.viewedAt || 0) - new Date(a?.viewedAt || 0)
+  );
 
   return (
     <div
@@ -1653,6 +1895,16 @@ function StatusViewer({
         overflow: 'hidden',
       }}
     >
+      <style>{`
+        @keyframes statusViewedPanelIn {
+          from { opacity: 0; transform: translateX(100%) scale(.98); }
+          to { opacity: 1; transform: translateX(0) scale(1); }
+        }
+        @keyframes statusSheetBackdropIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+      `}</style>
       
       <div style={{ display: 'flex', gap: 4, padding: '16px 16px 8px' }}>
         {Array.from({ length: total }).map((_, i) => (
@@ -1662,11 +1914,27 @@ function StatusViewer({
               flex: 1,
               height: 3.5,
               borderRadius: 2,
-              background:
-                i <= current ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.2)',
+              background: 'rgba(255,255,255,.2)',
+              overflow: 'hidden',
               transition: 'all 0.3s',
             }}
-          />
+          >
+            <div
+              style={{
+                width: i < current
+                  ? '100%'
+                  : i === current
+                    ? `${progress}%`
+                    : '0%',
+                height: '100%',
+                background: '#fff',
+                boxShadow: i === current
+                  ? '0 0 10px rgba(255,255,255,.65)'
+                  : 'none',
+                transition: i === current ? 'width 50ms linear' : 'width .2s ease',
+              }}
+            />
+          </div>
         ))}
       </div>
 
@@ -1679,7 +1947,12 @@ function StatusViewer({
           padding: '8px 16px 16px',
         }}
       >
-        <Avatar name={owner?.name} src={owner?.avatar} size={40} />
+        <Avatar
+          name={owner?.name}
+          src={owner?.avatar}
+          size={40}
+          gradient={`${owner?.avatarColor || '#00c9b1'},var(--blue)`}
+        />
         <div style={{ flex: 1 }}>
           <div
             style={{
@@ -1700,17 +1973,43 @@ function StatusViewer({
             <button
               onClick={() => setShowDeleteConfirm(true)}
               style={{
-                background: 'rgba(255,79,163,.3)',
+                background: 'rgba(255,79,163,.22)',
                 border: 'none',
                 borderRadius: '50%',
                 width: 36,
                 height: 36,
                 color: '#fff',
-                fontSize: 16,
                 cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'background .2s, transform .2s',
+              }}
+              onMouseEnter={(event) => {
+                event.currentTarget.style.background = 'rgba(255,79,163,.38)';
+                event.currentTarget.style.transform = 'scale(1.08)';
+              }}
+              onMouseLeave={(event) => {
+                event.currentTarget.style.background = 'rgba(255,79,163,.22)';
+                event.currentTarget.style.transform = 'scale(1)';
               }}
             >
-              🗑️
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 6h18" />
+                <path d="M8 6V4h8v2" />
+                <path d="M19 6l-1 14H6L5 6" />
+                <path d="M10 11v5M14 11v5" />
+              </svg>
             </button>
           )}
           <button
@@ -1787,7 +2086,7 @@ function StatusViewer({
             controls
             autoPlay
             style={{
-              width: '100%',
+              width: 'min(360px, 92vw)',
               height: '100%',
               objectFit: 'cover',
               filter: getFilterStyle(status?.filter),
@@ -1858,6 +2157,7 @@ function StatusViewer({
 
         
         {me?._id === status?.userId?._id && (
+          <>
           <div 
             style={{
               position: 'absolute',
@@ -1880,36 +2180,210 @@ function StatusViewer({
             }}
             onClick={(e) => {
               e.stopPropagation();
-              toast((t) => (
-                <div style={{ minWidth: 200 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 10, borderBottom: '1px solid #eee', paddingBottom: 5 }}>Seen by ({status?.views?.length || 0})</div>
-                  <div style={{ maxHeight: 200, overflowY: 'auto' }}>
-                    {(status?.views || []).length === 0 ? (
-                      'No views yet'
-                    ) : (
-                      
-                      (() => {
-                        const seen = new Set();
-                        return status.views.filter(v => {
-                          const id = v?._id || v;
-                          if (seen.has(id)) return false;
-                          seen.add(id);
-                          return true;
-                        }).map((v, i) => (
-                          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                             <Avatar name={v.name} src={v.avatar} size={28} />
-                             <span style={{ fontSize: 13 }}>{v.name}</span>
-                          </div>
-                        ));
-                      })()
-                    )}
-                  </div>
-                </div>
-              ), { duration: 4000 });
+              setShowSeenBy(value => !value);
             }}
           >
             👁️ {(status?.views || []).length} views
           </div>
+
+          {showSeenBy && me?._id === status?.userId?._id && (
+            <div
+              role="presentation"
+              onClick={() => setShowSeenBy(false)}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 100000,
+                display: 'flex',
+                justifyContent: 'flex-end',
+                background: 'rgba(2,8,18,.18)',
+                backdropFilter: 'blur(8px)',
+                WebkitBackdropFilter: 'blur(8px)',
+                pointerEvents: 'auto',
+                animation: 'statusSheetBackdropIn .22s ease-out',
+              }}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Status viewers"
+                onClick={(event) => event.stopPropagation()}
+                style={{
+                  width: 'min(360px, 92vw)',
+                  height: '100dvh',
+                  overflowY: 'auto',
+                  background:
+                    'radial-gradient(circle at 92% 8%, rgba(26,140,255,.24), transparent 34%), radial-gradient(circle at 12% 92%, rgba(0,201,177,.16), transparent 38%), linear-gradient(180deg, rgba(12,22,38,.96), rgba(4,10,20,.98))',
+                  borderLeft: '1px solid rgba(255,255,255,.18)',
+                  borderRadius: 0,
+                  padding: '22px 22px 18px',
+                  boxShadow: '-32px 0 110px rgba(0,0,0,.72), inset 1px 0 rgba(255,255,255,.05)',
+                  animation: 'statusViewedPanelIn .38s cubic-bezier(.22,.8,.3,1)',
+                  pointerEvents: 'auto',
+                }}
+              >
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  marginBottom: 16,
+                  maxWidth: 760,
+                  marginLeft: 'auto',
+                  marginRight: 'auto',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div>
+                      <div style={{ color: '#fff', fontWeight: 850, fontSize: 17, letterSpacing: '-.2px' }}>Viewed by</div>
+                      <div style={{ color: 'rgba(255,255,255,.48)', fontSize: 11, marginTop: 4 }}>
+                        {seenViewers.length} {seenViewers.length === 1 ? 'person' : 'people'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSeenBy(false)}
+                    aria-label="Close seen by panel"
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: '50%',
+                      border: 'none',
+                      background: 'rgba(255,255,255,.08)',
+                      color: '#fff',
+                      cursor: 'pointer',
+                      fontSize: 17,
+                      transition: 'background .2s, transform .2s',
+                    }}
+                    onMouseEnter={(event) => {
+                      event.currentTarget.style.background = 'rgba(255,255,255,.14)';
+                      event.currentTarget.style.transform = 'rotate(90deg)';
+                    }}
+                    onMouseLeave={(event) => {
+                      event.currentTarget.style.background = 'rgba(255,255,255,.08)';
+                      event.currentTarget.style.transform = 'rotate(0)';
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {seenViewers.length === 0 ? (
+                  <div style={{
+                    padding: '42px 12px',
+                    color: 'rgba(255,255,255,.55)',
+                    textAlign: 'center',
+                    fontSize: 13,
+                  }}>
+                    No views yet
+                  </div>
+                ) : (
+                  (() => {
+                    const seen = new Set();
+                    return seenViewers.filter(viewer => {
+                      const id = String(viewer?.user?._id || viewer?._id || viewer);
+                      if (seen.has(id)) return false;
+                      seen.add(id);
+                      return true;
+                    }).map(viewer => (
+                      <div
+                        key={String(viewer?.user?._id || viewer?._id || viewer)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 12,
+                          padding: '10px 0',
+                          borderRadius: 0,
+                          background: 'transparent',
+                          border: 'none',
+                          marginBottom: 0,
+                          borderBottom: '1px solid rgba(255,255,255,.07)',
+                          boxShadow: 'none',
+                          transition: 'background .2s',
+                          maxWidth: 'none',
+                        }}
+                      >
+                        <div style={{ position: 'relative', flexShrink: 0 }}>
+                          <Avatar
+                            name={viewer?.user?.name || viewer?.name || 'Viewer'}
+                            src={viewer?.user?.avatar || viewer?.avatar}
+                            size={44}
+                            gradient={`${viewer?.user?.avatarColor || viewer?.avatarColor || '#00c9b1'},var(--blue)`}
+                          />
+                          {(() => {
+                            const viewerId = String(viewer?.user?._id || viewer?._id || '');
+                            const reaction = (status?.reactions || []).find(item =>
+                              getReactionUserId(item) === viewerId
+                            );
+                            const reactionType = REACTION_TYPES.find(
+                              item => item.name === reaction?.type
+                            );
+                            return reactionType ? (
+                              <span
+                                title={reactionType.label}
+                                style={{
+                                  position: 'absolute',
+                                  right: -5,
+                                  bottom: -4,
+                                  fontSize: 18,
+                                  lineHeight: 1,
+                                  textShadow: '0 2px 5px rgba(0,0,0,.58)',
+                                  transform: 'translateZ(0)',
+                                }}
+                              >
+                                {reactionType.emoji}
+                              </span>
+                            ) : null;
+                          })()}
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{
+                            color: '#fff',
+                            fontSize: 14,
+                            fontWeight: 700,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}>
+                            {viewer?.user?.name || viewer?.name || 'KimiChat user'}
+                          </div>
+                        </div>
+                        <div style={{
+                          marginLeft: 'auto',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexShrink: 0,
+                        }}>
+                          <span style={{
+                            color: 'rgba(255,255,255,.68)',
+                            fontSize: 11,
+                            fontWeight: 700,
+                          }}
+                          title={viewer?.viewedAt
+                            ? `${formatAgo(viewer.viewedAt, clock)} · ${new Date(viewer.viewedAt).toLocaleString()}`
+                            : undefined}
+                          >
+                            {formatSeenTime(viewer?.viewedAt || viewer?.createdAt)}
+                          </span>
+                        </div>
+                      </div>
+                    ));
+                  })()
+                )}
+                <div style={{
+                  marginTop: 16,
+                  paddingTop: 14,
+                  color: 'rgba(255,255,255,.42)',
+                  fontSize: 11,
+                  textAlign: 'center',
+                }}>
+                  Only you can see who viewed your status.
+                </div>
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
 
@@ -1924,6 +2398,7 @@ function StatusViewer({
             gap: 12,
             flexWrap: 'wrap',
             borderTop: '1px solid rgba(255,255,255,.1)',
+            justifyContent: 'center',
           }}
         >
           {REACTION_TYPES.map(({ emoji, name }) => {
@@ -2045,7 +2520,7 @@ function StatusViewer({
             }}
             onMouseLeave={(e) => {
               if (userReaction !== name) {
-                e.currentTarget.style.background = 'rgba(255,255,255,.15)';
+                e.currentTarget.style.background = 'rgba(255,255,255,.12)';
                 e.currentTarget.style.transform = 'scale(1)';
               }
             }}
@@ -2117,7 +2592,22 @@ function StatusViewer({
               background: 'rgba(255,68,68,.12)',
               border: '1px solid rgba(255,68,68,.2)',
             }}>
-              🗑️
+              <svg
+                width="28"
+                height="28"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 6h18" />
+                <path d="M8 6V4h8v2" />
+                <path d="M19 6l-1 14H6L5 6" />
+                <path d="M10 11v5M14 11v5" />
+              </svg>
             </div>
             <h2 id="delete-status-title" style={{
               margin: '0 0 10px',
@@ -2180,11 +2670,19 @@ function StatusViewer({
   );
 }
 
-function formatAgo(dateStr) {
+function formatAgo(dateStr, now = Date.now()) {
   if (!dateStr) return '';
-  const diff = Date.now() - new Date(dateStr);
+  const diff = now - new Date(dateStr);
   if (diff < 60000) return 'Just now';
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
   return `${Math.floor(diff / 86400000)}d ago`;
+}
+
+function formatSeenTime(dateStr) {
+  if (!dateStr) return '';
+  return new Date(dateStr).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }

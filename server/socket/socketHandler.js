@@ -98,7 +98,7 @@ module.exports = (io) => {
 
     socket.on('global:message', async (data) => {
       try {
-        const { room, senderId, content, type = 'text' } = data;
+        const { room, senderId, content, type = 'text', clientMessageId } = data;
 
         const message = await GlobalMessage.create({
           room,
@@ -108,7 +108,7 @@ module.exports = (io) => {
         });
 
         const populated = await message.populate('sender', 'name username avatar avatarColor');
-        io.to(`global:${room}`).emit('global:message', populated);
+        io.to(`global:${room}`).emit('global:message', { message: populated, clientMessageId });
 
       } catch (err) {
         socket.emit('error', { message: err.message });

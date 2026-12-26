@@ -40,6 +40,11 @@ router.post('/request/:userId', protect, async (req, res) => {
 
     await User.findByIdAndUpdate(req.user._id, { $addToSet: { sentRequests: target._id } });
 
+    const io = req.app.get('io');
+    if (io) {
+      const from = await User.findById(req.user._id).select('name username avatar avatarColor');
+      io.to(`user:${target._id}`).emit('friend:request', { from });
+    }
     res.json({ success: true, message: 'Friend request sent' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -61,6 +66,11 @@ router.post('/accept/:userId', protect, async (req, res) => {
     them.sentRequests = them.sentRequests.filter(id => id.toString() !== me._id.toString());
     await them.save();
 
+    const io = req.app.get('io');
+    if (io) {
+      const by = await User.findById(me._id).select('name username avatar avatarColor');
+      io.to(`user:${them._id}`).emit('friend:accepted', { by });
+    }
     res.json({ success: true, message: 'Friend request accepted' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -75,6 +85,8 @@ router.delete('/request/:userId', protect, async (req, res) => {
     await User.findByIdAndUpdate(req.params.userId, {
       $pull: { sentRequests: req.user._id }
     });
+    const io = req.app.get('io');
+    if (io) io.to(`user:${req.params.userId}`).emit('friend:request-removed', { userId: req.user._id.toString() });
     res.json({ success: true, message: 'Request removed' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -85,6 +97,8 @@ router.delete('/:userId', protect, async (req, res) => {
   try {
     await User.findByIdAndUpdate(req.user._id, { $pull: { friends: req.params.userId } });
     await User.findByIdAndUpdate(req.params.userId, { $pull: { friends: req.user._id } });
+    const io = req.app.get('io');
+    if (io) io.to(`user:${req.params.userId}`).emit('friend:removed', { userId: req.user._id.toString() });
     res.json({ success: true, message: 'Unfriended' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -119,6 +133,8 @@ router.post('/block/:userId', protect, async (req, res) => {
       $pull: { friends: req.user._id, sentRequests: req.user._id }
     });
 
+    const io = req.app.get('io');
+    if (io) io.to(`user:${req.params.userId}`).emit('friend:removed', { userId: req.user._id.toString() });
     res.json({ success: true, message: 'User blocked' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

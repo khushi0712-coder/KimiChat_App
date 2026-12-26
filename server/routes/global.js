@@ -145,7 +145,7 @@ router.get('/:room/messages', protect, async (req, res) => {
 
 router.post('/:room/messages', protect, async (req, res) => {
   try {
-    const { content, type = 'text' } = req.body;
+    const { content, type = 'text', clientMessageId } = req.body;
     const message = await GlobalMessage.create({
       room: req.params.room,
       sender: req.user._id,
@@ -153,6 +153,8 @@ router.post('/:room/messages', protect, async (req, res) => {
       type,
     });
     const populated = await message.populate('sender', 'name username avatar avatarColor');
+    const io = req.app.get('io');
+    if (io) io.to(`global:${req.params.room}`).emit('global:message', { message: populated, clientMessageId });
     res.status(201).json({ success: true, message: populated });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
