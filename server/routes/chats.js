@@ -2,10 +2,15 @@ const express = require('express');
 const router = express.Router();
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
+const Community = require('../models/Community');
 const { protect } = require('../middleware/auth');
+const { ensureCommunityChat } = require('../services/communityChatService');
 
 router.get('/', protect, async (req, res) => {
   try {
+    const communities = await Community.find({ members: req.user._id });
+    await Promise.all(communities.map(ensureCommunityChat));
+
     const chats = await Chat.find({ participants: req.user._id })
       .populate('participants', 'name username avatar avatarColor isOnline lastSeen')
       .populate('lastMessage')
@@ -84,10 +89,101 @@ router.get('/:chatId/messages', protect, async (req, res) => {
 
 router.delete('/:chatId', protect, async (req, res) => {
   try {
-    await Chat.findByIdAndUpdate(req.params.chatId, {
-      $pull: { participants: req.user._id }
+    const chat = await Chat.findById(req.params.chatId);
+    if (!chat) {
+      return res.status(404).json({ success: false, message: 'Chat not found' });
+    }
+
+    const userId = req.user._id.toString();
+    const isParticipant = chat.participants.some(id => id.toString() === userId);
+    if (!isParticipant) {
+      return res.status(403).json({ success: false, message: 'You are not a member of this chat' });
+    }
+
+    if (!chat.isGroup) {
+      await Chat.findByIdAndUpdate(chat._id, {
+        $pull: { participants: req.user._id }
+      });
+      return res.json({ success: true, message: 'Chat removed' });
+    }
+
+    const community = await Community.findOne({ chat: chat._id });
+    if (community) {
+      const isCommunityMember = community.members.some(id => id.toString() === userId);
+      if (isCommunityMember && community.creator.toString() !== userId) {
+        community.members = community.members.filter(id => id.toString() !== userId);
+        community.admins = community.admins.filter(id => id.toString() !== userId);
+        community.memberCount = community.members.length;
+        await community.save();
+
+        if (community.rooms?.length) {
+          await Chat.updateMany(
+            { _id: { $in: community.rooms } },
+            { $pull: { participants: req.user._id, admins: req.user._id } }
+          );
+        }
+
+        const io = req.app.get('io');
+        if (io) {
+          await community.populate('members', 'name username avatar isOnline');
+          io.emit('community:members-updated', {
+            communityId: community._id.toString(),
+            memberCount: community.members.length,
+            members: community.members.map(member =>
+              member.toObject ? member.toObject() : member
+            ),
+            action: 'left',
+            affectedUserId: userId,
+          });
+        }
+      }
+    }
+
+    const remainingParticipants = chat.participants
+      .map(id => id.toString())
+      .filter(id => id !== userId);
+
+    let remainingAdmins = (chat.admins || [])
+      .map(id => id.toString())
+      .filter(id => id !== userId && remainingParticipants.includes(id));
+
+    if (remainingParticipants.length === 0) {
+      await Chat.deleteOne({ _id: chat._id });
+    } else {
+      if (remainingAdmins.length === 0) {
+        remainingAdmins = [remainingParticipants[0]];
+      }
+
+      await Chat.findByIdAndUpdate(chat._id, {
+        $pull: { participants: req.user._id },
+        $set: { admins: remainingAdmins },
+      });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`chat:${chat._id}`).emit('chat:member-left', {
+        chatId: chat._id.toString(),
+        userId,
+        userName: req.user.name,
+        participants: remainingParticipants,
+        admins: remainingAdmins,
+        deleted: remainingParticipants.length === 0,
+      });
+      io.to(`user:${userId}`).emit('chat:removed', {
+        chatId: chat._id.toString(),
+        reason: 'left_group',
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'You left the group',
+      chatId: chat._id,
+      participants: remainingParticipants,
+      admins: remainingAdmins,
+      deleted: remainingParticipants.length === 0,
     });
-    res.json({ success: true, message: 'Chat removed' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

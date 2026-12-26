@@ -21,11 +21,17 @@ statusRouter.get('/', protect, async (req, res) => {
       });
     }
 
-    const statuses = await Status.find({})
+    const expiryCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    await Status.deleteMany({ createdAt: { $lt: expiryCutoff } });
+
+    const statuses = await Status.find({
+      createdAt: { $gte: expiryCutoff },
+    })
       .populate('userId', 'name username avatar avatarColor')
-      .populate('reactions.user', 'name avatar')
+      .populate('reactions.user', 'name avatar avatarColor')
       .populate('replies.userId', 'name avatar')
-      .populate('views', 'name avatar')
+      .populate('views', 'name avatar avatarColor')
+      .populate('viewRecords.user', 'name avatar avatarColor')
       .sort({ createdAt: -1 });
 
     const grouped = {};
@@ -80,6 +86,9 @@ statusRouter.post('/', protect, upload.fields([
     });
 
     await status.populate('userId', 'name username avatar avatarColor');
+    const io = req.app.get('io');
+    if (io) io.emit('status:new', status);
+
     res.status(201).json({ success: true, status });
   } catch (err) {
     console.error('❌ POST / status error:', err.message);
@@ -100,8 +109,13 @@ statusRouter.put('/:id/reaction', protect, async (req, res) => {
       { new: true }
     )
       .populate('userId', 'name username avatar avatarColor')
-      .populate('reactions.user', 'name avatar');
+      .populate('reactions.user', 'name avatar avatarColor')
+      .populate('replies.userId', 'name avatar')
+      .populate('views', 'name avatar avatarColor')
+      .populate('viewRecords.user', 'name avatar avatarColor');
 
+    const io = req.app.get('io');
+    if (io) io.emit('status:updated', status);
     res.json({ success: true, status });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -117,9 +131,38 @@ statusRouter.put('/:id/view', protect, async (req, res) => {
       return res.json({ success: true, message: 'Owner view' });
     }
 
-    await Status.findByIdAndUpdate(req.params.id, {
-      $addToSet: { views: req.user._id }
-    });
+    const viewedAt = new Date();
+    const viewedStatus = await Status.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        'viewRecords.user': { $ne: req.user._id },
+      },
+      {
+        $addToSet: { views: req.user._id },
+        $push: {
+          viewRecords: {
+            user: req.user._id,
+            viewedAt,
+          },
+        },
+      }
+    );
+
+    if (viewedStatus) {
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`user:${status.userId}`).emit('status:viewed', {
+          statusId: status._id.toString(),
+          viewer: {
+            _id: req.user._id,
+            name: req.user.name,
+            avatar: req.user.avatar,
+            avatarColor: req.user.avatarColor,
+          },
+          viewedAt,
+        });
+      }
+    }
 
     res.json({ success: true, viewed: true });
   } catch (err) {
@@ -136,9 +179,14 @@ statusRouter.post('/:id/reply', protect, async (req, res) => {
       { new: true }
     )
       .populate('userId', 'name username avatar avatarColor')
-      .populate('replies.userId', 'name avatar');
+      .populate('reactions.user', 'name avatar avatarColor')
+      .populate('replies.userId', 'name avatar')
+      .populate('views', 'name avatar avatarColor')
+      .populate('viewRecords.user', 'name avatar avatarColor');
 
-          res.json({ success: true, status });
+    const io = req.app.get('io');
+    if (io) io.emit('status:updated', status);
+    res.json({ success: true, status });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -158,6 +206,8 @@ statusRouter.delete('/:id', protect, async (req, res) => {
     cleanup(status.songUrl);
 
     await Status.findByIdAndDelete(req.params.id);
+    const io = req.app.get('io');
+    if (io) io.emit('status:deleted', { statusId: req.params.id });
     res.json({ success: true, message: 'Deleted' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

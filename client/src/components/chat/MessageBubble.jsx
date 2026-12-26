@@ -1,13 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Avatar from '../ui/Avatar';
-import { getSocket } from '../../utils/socket';
+import api from '../../utils/api';
+import useAuthStore from '../../context/authStore';
+import { toast } from 'react-hot-toast';
 
 const EMOJI_REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
 export default function MessageBubble({ message, isMe, showAvatar, isAI, searchHighlight }) {
+  const { user } = useAuthStore();
   const [showReact, setShowReact] = useState(false);
   const [localReactions, setLocalReactions] = useState(message.reactions || []);
   const [hoveredEmoji, setHoveredEmoji] = useState(null);
+
+  useEffect(() => {
+    setLocalReactions((message.reactions || []).map(reaction => ({
+      ...reaction,
+      isMe: String(reaction.user?._id || reaction.user) === String(user?._id),
+    })));
+  }, [message.reactions, user?._id]);
 
   const time = message.createdAt
     ? new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -88,22 +98,28 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
     }
   };
 
-  const handleReact = (emoji) => {
-    
-    setLocalReactions(prev => {
-      const existing = prev.find(r => r.emoji === emoji);
-      if (existing) {
-        
-        return prev.filter(r => r.emoji !== emoji);
-      }
-      return [...prev.filter(r => r.isMe !== true), { emoji, isMe: true, count: 1 }];
-    });
+  const handleReact = async (emoji) => {
+    const previousReactions = localReactions;
+    const currentReaction = previousReactions.find(reaction => reaction.isMe);
+    const optimisticReactions = currentReaction?.emoji === emoji
+      ? previousReactions.filter(reaction => !reaction.isMe)
+      : [
+          ...previousReactions.filter(reaction => !reaction.isMe),
+          { emoji, isMe: true },
+        ];
+    setLocalReactions(optimisticReactions);
     setShowReact(false);
 
-    
-    const socket = getSocket();
-    if (socket && message._id && !message._id.startsWith('temp_')) {
-      socket.emit('message:react', { messageId: message._id, emoji });
+    if (!message._id || message._id.startsWith('temp_')) return;
+    try {
+      const response = await api.post(`/messages/${message._id}/react`, { emoji });
+      setLocalReactions((response.data.message?.reactions || []).map(reaction => ({
+        ...reaction,
+        isMe: String(reaction.user?._id || reaction.user) === String(user?._id),
+      })));
+    } catch (error) {
+      setLocalReactions(previousReactions);
+      toast.error('Could not update reaction');
     }
   };
 

@@ -36,6 +36,12 @@ const statusSchema = new mongoose.Schema(
     songFileName: String,
 
     views: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    viewRecords: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        viewedAt: { type: Date, default: Date.now },
+      },
+    ],
     reactions: [
       {
         user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

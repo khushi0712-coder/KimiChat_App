@@ -20,7 +20,17 @@ import { isSameId } from '../utils/idUtils';
 
 export default function MainApp() {
   const { user } = useAuthStore();
-  const { addIncomingMessage, setTyping, updateChatLastMsg, addInvitation, addCallLog } = useChatStore();
+  const {
+    addIncomingMessage,
+    updateMessage,
+    setTyping,
+    updateChatLastMsg,
+    fetchChats,
+    addInvitation,
+    addCallLog,
+    removeChat,
+    updateChatParticipants,
+  } = useChatStore();
   const [activeCall, setActiveCall] = useState(null);
   const activeCallRef = useRef(null);
   const navigate = useNavigate();
@@ -185,13 +195,29 @@ export default function MainApp() {
       const id = chatId || message.chat?._id || message.chat;
       addIncomingMessage(message);
       updateChatLastMsg(id, message);
+      if (!useChatStore.getState().chats.some(chat => String(chat._id) === String(id))) {
+        fetchChats();
+      }
     });
+
+    const handleMessageUpdated = ({ message }) => updateMessage(message);
+    s.on('message:updated', handleMessageUpdated);
 
     s.on('message:typing', ({ chatId, userId, userName, isTyping }) => {
       setTyping(chatId, { userId, name: userName }, isTyping);
     });
 
     s.on('global:invite', (inv) => addInvitation(inv));
+
+    const handleMemberLeft = ({ chatId, userId, participants, admins }) => {
+      if (String(userId) === String(user?._id)) return;
+      updateChatParticipants(chatId, participants, admins);
+    };
+
+    const handleChatRemoved = ({ chatId }) => removeChat(chatId);
+
+    s.on('chat:member-left', handleMemberLeft);
+    s.on('chat:removed', handleChatRemoved);
 
     return () => {
       s.off('connect', register);
@@ -203,10 +229,24 @@ export default function MainApp() {
       s.off('call:rejected');
       s.off('call:ended');
       s.off('message:new');
+      s.off('message:updated', handleMessageUpdated);
       s.off('message:typing');
       s.off('global:invite');
+      s.off('chat:member-left', handleMemberLeft);
+      s.off('chat:removed', handleChatRemoved);
     };
-  }, [user?._id, handleIncomingCall, addIncomingMessage, setTyping, updateChatLastMsg, addInvitation]);
+  }, [
+    user?._id,
+    handleIncomingCall,
+    addIncomingMessage,
+    updateMessage,
+    setTyping,
+    updateChatLastMsg,
+    fetchChats,
+    addInvitation,
+    removeChat,
+    updateChatParticipants,
+  ]);
 
   const saveCallLog = (call, status) => {
     addCallLog({

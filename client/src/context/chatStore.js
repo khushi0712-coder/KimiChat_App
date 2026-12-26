@@ -19,15 +19,49 @@ const useChatStore = create((set, get) => ({
     invitations: state.invitations.filter(i => i.roomId !== roomId)
   })),
 
-  fetchChats: async () => {
+  fetchChats: async ({ forceFresh = false } = {}) => {
     set({ loading: true });
     try {
-      const res = await api.get('/chats');
-      set({ chats: res.data.chats, loading: false });
+      const res = await api.get('/chats', forceFresh ? { forceFresh: true } : {});
+      let chats = res.data.chats;
+
+      if (!chats.some(chat => chat.isAI)) {
+        const aiRes = await api.post('/chats/ai');
+        chats = [aiRes.data.chat, ...chats];
+      }
+
+      set({ chats, loading: false });
+      return chats;
     } catch { set({ loading: false }); }
+    return [];
   },
 
   setActiveChat: (chat) => set({ activeChat: chat }),
+
+  removeChat: (chatId) => set(state => {
+    const nextMessages = { ...state.messages };
+    const nextUnread = { ...state.unread };
+    const nextTyping = { ...state.typing };
+    delete nextMessages[chatId];
+    delete nextUnread[chatId];
+    delete nextTyping[chatId];
+
+    return {
+      chats: state.chats.filter(chat => chat._id !== chatId),
+      activeChat: state.activeChat?._id === chatId ? null : state.activeChat,
+      messages: nextMessages,
+      unread: nextUnread,
+      typing: nextTyping,
+    };
+  }),
+
+  updateChatParticipants: (chatId, participants, admins) => set(state => ({
+    chats: state.chats.map(chat =>
+      chat._id === chatId
+        ? { ...chat, participants, admins }
+        : chat
+    ),
+  })),
 
   openChat: (chat) => {
     set(state => {
@@ -74,9 +108,12 @@ const useChatStore = create((set, get) => ({
       set(state => ({
         messages: {
           ...state.messages,
-          [chatId]: (state.messages[chatId] || []).map(m =>
-            m._id === tempMsg._id ? res.data.message : m
-          ),
+          [chatId]: [
+            ...(state.messages[chatId] || []).filter(
+              message => message._id !== tempMsg._id && message._id !== res.data.message._id
+            ),
+            res.data.message,
+          ].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)),
         },
       }));
       return res.data.message;
@@ -106,6 +143,21 @@ const useChatStore = create((set, get) => ({
     });
   },
 
+  updateMessage: (message) => {
+    const chatId = message.chat?._id || message.chat;
+    if (!chatId) return;
+    set(state => {
+      const current = state.messages[chatId] || [];
+      if (!current.some(item => item._id === message._id)) return {};
+      return {
+        messages: {
+          ...state.messages,
+          [chatId]: current.map(item => item._id === message._id ? message : item),
+        },
+      };
+    });
+  },
+
   setTyping: (chatId, user, isTyping) => {
     set(state => {
       const current = state.typing[chatId] || [];
@@ -130,6 +182,19 @@ const useChatStore = create((set, get) => ({
       };
     });
     return chat;
+  },
+
+  leaveGroup: async (chatId) => {
+    try {
+      await api.delete(`/chats/${chatId}`);
+      get().removeChat(chatId);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        message: err.response?.data?.message || 'Failed to leave group',
+      };
+    }
   },
 
   updateChatLastMsg: (chatId, message) => {

@@ -14,15 +14,20 @@ const ProtectedRoute = ({ children }) => {
 
 const PublicRoute = ({ children }) => {
   const { user } = useAuthStore();
-  return user ? <Navigate to="/app" replace /> : children;
+  return user ? <Navigate to="/app/chats" replace /> : children;
 };
 
 export default function App() {
-  const { initAuth } = useAuthStore();
+  const { initAuth, clearSession, initialized } = useAuthStore();
 
   useEffect(() => {
+    const handleUnauthorized = () => clearSession();
+    window.addEventListener('kimichat:unauthorized', handleUnauthorized);
     initAuth();
-  }, []);
+    return () => window.removeEventListener('kimichat:unauthorized', handleUnauthorized);
+  }, [initAuth, clearSession]);
+
+  if (!initialized) return null;
 
   return (
     <>
