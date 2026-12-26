@@ -179,4 +179,4 @@ npm start
 ---
 
 ## 📄 License
-MIT © KimiChat 2024
+MIT © KimiChat 2026
