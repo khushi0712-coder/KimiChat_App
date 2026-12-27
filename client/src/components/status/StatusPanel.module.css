@@ -1,0 +1,135 @@
+.statusLayout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-dark);
+  font-family: var(--font-body);
+}
+
+.statusList {
+  width: 340px;
+  min-width: 340px;
+  background: var(--bg-card2);
+  border-right: 1px solid var(--border2);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.statusCanvas {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-dark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.statusReplyFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(255, 255, 255, .2);
+  background: transparent;
+}
+
+.statusReplyInput {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 16px;
+  border: 1px solid rgba(255, 255, 255, .92);
+  border-radius: 999px;
+  outline: none;
+  background: rgba(255, 255, 255, .96);
+  color: #152235;
+  font-family: var(--font-body);
+  font-size: 13px;
+  transition: background .2s, border-color .2s, box-shadow .2s;
+}
+
+.statusReplyInput::placeholder {
+  color: #6b7789;
+}
+
+.statusReplyInput:focus {
+  border-color: #fff;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .24);
+}
+
+.statusReaction {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, .42);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  cursor: pointer;
+  transition: transform .18s, background .18s, border-color .18s, box-shadow .18s;
+}
+
+.statusReaction:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, .18);
+}
+
+.statusReactionActive {
+  border-color: #fff;
+  background: #fff;
+  color: var(--pink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .16);
+  transform: translateY(-1px);
+}
+
+@media (max-width: 768px) {
+  .statusList {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    border-right: 0;
+  }
+
+  .mobileHidden {
+    display: none;
+  }
+
+  .statusCanvas {
+    display: none;
+  }
+
+  .statusCanvas.mobileCanvasVisible {
+    display: flex;
+    width: 100%;
+    flex: 1;
+  }
+}
+
+@media (max-width: 420px) {
+  .statusReplyFooter {
+    gap: 6px;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .statusReplyInput {
+    padding-right: 12px;
+    padding-left: 12px;
+    font-size: 12px;
+  }
+
+  .statusReaction {
+    flex-basis: 40px;
+    width: 40px;
+    height: 40px;
+  }
+}

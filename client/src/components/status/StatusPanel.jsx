@@ -4,6 +4,10 @@ import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import { toast } from 'react-hot-toast';
 import { getSocket, initSocket } from '../../utils/socket';
+import styles from './StatusPanel.module.css';
+import { getCachedPageData, setCachedPageData } from '../../utils/pageDataCache';
+import { Eye } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 
 const BG_OPTIONS = [
   'linear-gradient(135deg,#00c9b1,#1a8cff)',
@@ -26,11 +30,58 @@ const FILTERS = [
 ];
 
 const REACTION_TYPES = [
-  { emoji: '❤️', name: 'heart', label: 'Love' },
-  { emoji: '🔥', name: 'fire', label: 'Fire' },
-  { emoji: '😂', name: 'laugh', label: 'Laugh' },
-  { emoji: '👏', name: 'clap', label: 'Wow' },
+  { name: 'heart', label: 'Love' },
+  { name: 'fire', label: 'Fire' },
+  { name: 'laugh', label: 'Laugh' },
+  { name: 'clap', label: 'Wow' },
 ];
+
+function ReactionEmoji({ type, size = 22 }) {
+  const sharedProps = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    'aria-hidden': true,
+    focusable: false,
+  };
+
+  if (type === 'heart') {
+    return (
+      <svg {...sharedProps}>
+        <path d="M12 21s-8-4.8-8-11.1C4 6.3 6.1 4 8.9 4c1.5 0 2.5.8 3.1 1.8C12.6 4.8 13.6 4 15.1 4 17.9 4 20 6.3 20 9.9 20 16.2 12 21 12 21Z" fill="#FF3B67" />
+        <path d="M7.2 8.3c.3-1.2 1-1.9 2.1-2.1" stroke="#FF9AAF" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (type === 'fire') {
+    return (
+      <svg {...sharedProps}>
+        <path d="M13.5 2.5c.5 3.6-2.7 4.6-1.2 7.1.8-1.1 1.8-1.7 3.1-2.1 2.4 2.2 3.7 4.5 3.7 7.3a7.1 7.1 0 1 1-14.2 0c0-3.3 2-6.4 5.5-9.3-.1 2.5.5 3.5 1.5 4.1.6-2.7 2.5-4.3 1.6-7.1Z" fill="#FF6A24" />
+        <path d="M12.5 12.3c.3 1.6-1.2 2.2-.6 3.5.4-.5.8-.8 1.4-1 1.1 1 1.7 2 1.7 3.2a3.2 3.2 0 1 1-6.4 0c0-1.5.9-2.9 2.5-4.2 0 1.1.2 1.6.7 1.9.3-1.2 1.1-1.9.7-3.4Z" fill="#FFD34E" />
+      </svg>
+    );
+  }
+
+  if (type === 'laugh') {
+    return (
+      <svg {...sharedProps}>
+        <circle cx="12" cy="12" r="10" fill="#FFD43B" />
+        <path d="M7.3 9.3c.4-.8 1-1.2 1.8-1.2s1.4.4 1.8 1.2M13.1 9.3c.4-.8 1-1.2 1.8-1.2s1.4.4 1.8 1.2" stroke="#744214" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M6.8 13.1c1.2 3.1 3 4.7 5.2 4.7s4-1.6 5.2-4.7H6.8Z" fill="#7A2830" />
+        <path d="M8.3 13.4h7.4c-.5 1-1.1 1.7-1.8 2.2h-3.8c-.7-.5-1.3-1.2-1.8-2.2Z" fill="#FFF4DF" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg {...sharedProps}>
+      <path d="M3.3 9.2c-.8-.8-.7-2 .1-2.7.8-.7 1.9-.6 2.6.2l3.6 3.8.1-5.2c0-1.1.8-1.9 1.8-1.9s1.8.8 1.8 1.9v5l.8-5.1c.2-1 1.1-1.6 2.1-1.4 1 .2 1.6 1.1 1.4 2.1l-.6 4.6 1.3-3.7c.4-1 1.4-1.4 2.3-1 .9.4 1.3 1.4.9 2.3l-2.4 6.3c-1.2 3.2-3 4.9-6.2 4.9-2.4 0-4.2-1.1-5.8-2.9l-3.8-4.2c-.7-.8-.6-2 .2-2.7.7-.6 1.7-.6 2.4 0L3.3 9.2Z" fill="#FFC45C" />
+      <path d="M4.8 8.4 8 11.8m3.1-.1.1-4.7m4 .2-.5 4.1m4 .2-1.3 3.4" stroke="#FFE6A8" strokeWidth="1.15" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 const getReactionUserId = (reaction) =>
   reaction?.user?._id?.toString()
@@ -38,24 +89,16 @@ const getReactionUserId = (reaction) =>
   || reaction?.userId?.toString()
   || '';
 
-const buildReactionCounts = (reactionItems, currentUserId) => {
-  const counts = {};
-  const meId = currentUserId?.toString();
-
-  (reactionItems || []).forEach(reaction => {
-    const reactionUserId = getReactionUserId(reaction);
-    if (meId && reactionUserId === meId) return;
-    if (reaction?.type) {
-      counts[reaction.type] = (counts[reaction.type] || 0) + 1;
-    }
-  });
-
-  return counts;
-};
-
 export default function StatusPanel() {
   const { user } = useAuthStore();
-  const [statusGroups, setStatusGroups] = useState([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStatusId = searchParams.get('statusId');
+  const cachedStatusGroups = getCachedPageData(user?._id, 'status-groups');
+  const initialStatusGroups = Array.isArray(cachedStatusGroups) ? cachedStatusGroups : [];
+  const [statusGroups, setStatusGroups] = useState(initialStatusGroups);
+  const [statusesLoading, setStatusesLoading] = useState(
+    !Array.isArray(cachedStatusGroups) || initialStatusGroups.length === 0
+  );
   const [viewing, setViewing] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newStatus, setNewStatus] = useState({
@@ -72,6 +115,10 @@ export default function StatusPanel() {
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
+  const statusesLoadedRef = useRef(
+    Array.isArray(cachedStatusGroups) && initialStatusGroups.length > 0
+  );
+  const handledStatusRequestRef = useRef(null);
 
   useEffect(() => {
     fetchStatuses();
@@ -79,6 +126,11 @@ export default function StatusPanel() {
     window.fetchStatuses = fetchStatuses;
     return () => { delete window.fetchStatuses; };
   }, []);
+  useEffect(() => {
+    if (statusesLoadedRef.current) {
+      setCachedPageData(user?._id, 'status-groups', statusGroups);
+    }
+  }, [statusGroups, user?._id]);
 
   useEffect(() => {
     const socket = getSocket() || initSocket(user?._id);
@@ -218,23 +270,29 @@ export default function StatusPanel() {
   }, [user?._id]);
 
   const fetchStatuses = async () => {
+    if (!statusesLoadedRef.current) setStatusesLoading(true);
     try {
       setError(null);
       const res = await api.get('/status');
-      if (res.data.success) {
-        const nextGroups = res.data.statusGroups || [];
-        setStatusGroups(nextGroups);
-        setViewing(previous => {
-          if (!previous) return previous;
-          const currentStatusId = previous.group.statuses[previous.index]?._id;
-          const stillActive = nextGroups.some(group =>
-            (group.statuses || []).some(status =>
-              String(status._id) === String(currentStatusId)
-            )
-          );
-          return stillActive ? previous : null;
-        });
+      if (!res.data.success) {
+        setError(res.data.message || 'Failed to fetch statuses');
+        return;
       }
+
+      const nextGroups = res.data.statusGroups || [];
+      statusesLoadedRef.current = true;
+      setCachedPageData(user?._id, 'status-groups', nextGroups);
+      setStatusGroups(nextGroups);
+      setViewing(previous => {
+        if (!previous) return previous;
+        const currentStatusId = previous.group.statuses[previous.index]?._id;
+        const stillActive = nextGroups.some(group =>
+          (group.statuses || []).some(status =>
+            String(status._id) === String(currentStatusId)
+          )
+        );
+        return stillActive ? previous : null;
+      });
     } catch (err) {
       console.error('Error fetching statuses:', err);
       if (err.response?.status === 401) {
@@ -242,6 +300,8 @@ export default function StatusPanel() {
       } else {
         setError(err.response?.data?.message || 'Failed to fetch statuses');
       }
+    } finally {
+      setStatusesLoading(false);
     }
   };
 
@@ -351,6 +411,35 @@ export default function StatusPanel() {
   const openViewer = (group, index = 0) =>
     setViewing({ group, index, openedAt: Date.now() });
 
+  useEffect(() => {
+    if (!requestedStatusId) {
+      handledStatusRequestRef.current = null;
+      return;
+    }
+    if (!statusesLoadedRef.current || statusesLoading
+      || handledStatusRequestRef.current === requestedStatusId) return;
+
+    handledStatusRequestRef.current = requestedStatusId;
+    const group = statusGroups.find(item =>
+      item.statuses?.some(itemStatus => String(itemStatus._id) === requestedStatusId)
+    );
+    const statusIndex = group?.statuses.findIndex(
+      itemStatus => String(itemStatus._id) === requestedStatusId
+    );
+
+    if (group && statusIndex >= 0) {
+      openViewer(group, statusIndex);
+    } else {
+      toast.error('This status is no longer available');
+    }
+
+    setSearchParams(params => {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete('statusId');
+      return nextParams;
+    }, { replace: true });
+  }, [requestedStatusId, statusGroups, statusesLoading, setSearchParams]);
+
   const nextStatus = () => {
     if (!viewing) return;
     const { group, index } = viewing;
@@ -371,30 +460,19 @@ export default function StatusPanel() {
 
   const currentStatus = viewing ? viewing.group.statuses[viewing.index] : null;
   const myGroup = statusGroups.find(g => g.user?._id === user?._id);
+  const myStatusViewCount = myGroup?.statuses.reduce(
+    (total, status) => total + (status.views || []).length,
+    0
+  ) || 0;
   const otherGroups = statusGroups.filter(g => g.user?._id !== user?._id);
 
   return (
     <div
-      style={{
-        display: 'flex',
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
-        background: 'var(--bg-dark)',
-        fontFamily: 'var(--font-body)',
-      }}
+      className={styles.statusLayout}
     >
       
       <div
-        style={{
-          width: 340,
-          background: 'var(--bg-card2)',
-          borderRight: '1px solid var(--border2)',
-          display: 'flex',
-          flexDirection: 'column',
-          flexShrink: 0,
-          overflow: 'hidden',
-        }}
+        className={`${styles.statusList} ${viewing ? styles.mobileHidden : ''}`}
       >
         
         <div
@@ -483,14 +561,17 @@ export default function StatusPanel() {
               My Status
             </div>
             <div
-              onClick={() => myGroup ? openViewer(myGroup) : setShowAdd(true)}
+              onClick={() => {
+                if (statusesLoading) return;
+                myGroup ? openViewer(myGroup) : setShowAdd(true);
+              }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 14,
                 padding: '12px 12px',
                 borderRadius: 16,
-                cursor: 'pointer',
+                cursor: statusesLoading ? 'default' : 'pointer',
                 transition: 'all 0.2s',
                 background: 'transparent',
               }}
@@ -521,7 +602,7 @@ export default function StatusPanel() {
                       size={48}
                       gradient={`${user?.avatarColor || '#00c9b1'},var(--blue)`}
                     />
-                    <div
+                    {!statusesLoading && <div
                       style={{
                         position: 'absolute',
                         bottom: 0,
@@ -541,7 +622,7 @@ export default function StatusPanel() {
                       }}
                     >
                       +
-                    </div>
+                    </div>}
                   </div>
                 )}
               </div>
@@ -549,15 +630,21 @@ export default function StatusPanel() {
                 <div style={{ fontWeight: 600, fontSize: 15, color: 'var(--text)' }}>
                   My Status
                 </div>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--text-dim)',
-                    marginTop: 2,
-                  }}
-                >
-                  {myGroup ? 'Tap to view updates' : 'Add to your story'}
-                </div>
+                {!statusesLoading && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--text-dim)',
+                      marginTop: 2,
+                    }}
+                  >
+                    {myGroup
+                      ? myStatusViewCount > 0
+                        ? `${myStatusViewCount} views · Tap to view updates`
+                        : 'Tap to view updates'
+                      : 'Add to your story'}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -660,7 +747,7 @@ export default function StatusPanel() {
             </div>
           )}
 
-          {statusGroups.length === 0 && (
+          {!statusesLoading && !error && statusGroups.length === 0 && (
             <div
               style={{
                 textAlign: 'center',
@@ -688,15 +775,7 @@ export default function StatusPanel() {
 
       
       <div
-        style={{
-          flex: 1,
-          background: 'var(--bg-dark)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          position: 'relative',
-          overflow: 'hidden',
-        }}
+        className={`${styles.statusCanvas} ${viewing ? styles.mobileCanvasVisible : ''}`}
       >
         {!viewing ? (
           <div style={{ textAlign: 'center', color: 'var(--text-dim)' }}>
@@ -1743,8 +1822,12 @@ function StatusViewer({
   onClose,
 }) {
   const { user: me } = useAuthStore();
+  const statusOwnerId = status?.userId?._id || status?.userId;
+  const isOwnStatus = Boolean(
+    me?._id && statusOwnerId && String(me._id) === String(statusOwnerId)
+  );
   const [reply, setReply] = useState('');
-  const [reactions, setReactions] = useState({});
+  const [isReplying, setIsReplying] = useState(false);
   const [userReaction, setUserReaction] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showSeenBy, setShowSeenBy] = useState(false);
@@ -1760,7 +1843,7 @@ function StatusViewer({
   }, [status?._id]);
 
   useEffect(() => {
-    if (!status?._id || showSeenBy) {
+    if (!status?._id || showSeenBy || isReplying) {
       if (startedAtRef.current !== null) {
         elapsedRef.current += Date.now() - startedAtRef.current;
         startedAtRef.current = null;
@@ -1792,7 +1875,7 @@ function StatusViewer({
       }
       if (finishTimer) clearTimeout(finishTimer);
     };
-  }, [status?._id, showSeenBy, onNext]);
+  }, [status?._id, showSeenBy, isReplying, onNext]);
 
   useEffect(() => {
     const interval = setInterval(() => setClock(Date.now()), 30000);
@@ -1813,7 +1896,6 @@ function StatusViewer({
       }
     });
     setUserReaction(currentReaction);
-    setReactions(buildReactionCounts(status.reactions, me?._id));
   }, [status?.reactions, me?._id]);
 
   useEffect(() => {
@@ -1846,14 +1928,15 @@ function StatusViewer({
 
   const sendReply = async (e) => {
     if (e.key !== 'Enter' || !reply.trim()) return;
+    e.preventDefault();
     try {
       const res = await api.post(`/status/${status._id}/reply`, { message: reply });
       if (res.data.success) {
-        toast.success('Reply sent!');
         setReply('');
+        setIsReplying(false);
       }
     } catch (err) {
-      toast.error('Failed to send reply');
+      toast.error(err.response?.data?.message || 'Failed to send reply');
     }
   };
 
@@ -1862,7 +1945,6 @@ function StatusViewer({
       const res = await api.put(`/status/${status._id}/reaction`, { reactionType: type });
       if (res.data.success) {
         setUserReaction(type);
-        setReactions(buildReactionCounts(res.data.status?.reactions, me?._id));
       }
     } catch (err) {
       toast.error('Failed to react');
@@ -1875,7 +1957,6 @@ function StatusViewer({
   };
 
 
-  const hasReactions = Object.values(reactions).some((count) => count > 0);
   const seenViewers = (status?.viewRecords?.length
     ? status.viewRecords
     : (status?.views || []).map(viewer => ({ user: viewer }))
@@ -2169,37 +2250,41 @@ function StatusViewer({
         ) : null}
 
         
-        {me?._id === status?.userId?._id && (
+        {isOwnStatus && (
           <>
-          <div 
+          <button
+            type="button"
+            aria-label={`${(status?.views || []).length} views. Open viewers`}
             style={{
               position: 'absolute',
               bottom: 20,
               left: '50%',
               transform: 'translateX(-50%)',
-              background: 'rgba(0,0,0,0.6)',
-              backdropFilter: 'blur(10px)',
-              padding: '6px 14px',
-              borderRadius: 20,
-              color: '#fff',
+              background: 'rgba(255,255,255,.94)',
+              border: '1px solid rgba(255,255,255,.9)',
+              padding: '7px 14px',
+              borderRadius: 999,
+              color: '#1f2937',
               fontSize: 12,
               fontWeight: 600,
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               cursor: 'pointer',
-              zIndex: 30, 
-              border: '1px solid rgba(255,255,255,0.1)'
+              zIndex: 30,
+              fontFamily: 'var(--font-body)',
+              boxShadow: '0 4px 14px rgba(0,0,0,.12)',
             }}
             onClick={(e) => {
               e.stopPropagation();
               setShowSeenBy(value => !value);
             }}
           >
-            👁️ {(status?.views || []).length} views
-          </div>
+            <Eye size={15} strokeWidth={2.2} aria-hidden="true" />
+            {(status?.views || []).length} views
+          </button>
 
-          {showSeenBy && me?._id === status?.userId?._id && (
+          {showSeenBy && isOwnStatus && (
             <div
               role="presentation"
               onClick={() => setShowSeenBy(false)}
@@ -2295,24 +2380,31 @@ function StatusViewer({
                       if (seen.has(id)) return false;
                       seen.add(id);
                       return true;
-                    }).map(viewer => (
-                      <div
-                        key={String(viewer?.user?._id || viewer?._id || viewer)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          padding: '10px 0',
-                          borderRadius: 0,
-                          background: 'transparent',
-                          border: 'none',
-                          marginBottom: 0,
-                          borderBottom: '1px solid rgba(255,255,255,.07)',
-                          boxShadow: 'none',
-                          transition: 'background .2s',
-                          maxWidth: 'none',
-                        }}
-                      >
+                    }).map(viewer => {
+                      const viewerId = String(viewer?.user?._id || viewer?._id || '');
+                      const reaction = (status?.reactions || []).find(item =>
+                        getReactionUserId(item) === viewerId
+                      );
+                      const reactionType = REACTION_TYPES.find(item => item.name === reaction?.type);
+
+                      return (
+                        <div
+                          key={viewerId || String(viewer)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            padding: '10px 0',
+                            borderRadius: 0,
+                            background: 'transparent',
+                            border: 'none',
+                            marginBottom: 0,
+                            borderBottom: '1px solid rgba(255,255,255,.07)',
+                            boxShadow: 'none',
+                            transition: 'background .2s',
+                            maxWidth: 'none',
+                          }}
+                        >
                         <div style={{ position: 'relative', flexShrink: 0 }}>
                           <Avatar
                             name={viewer?.user?.name || viewer?.name || 'Viewer'}
@@ -2320,31 +2412,29 @@ function StatusViewer({
                             size={44}
                             gradient={`${viewer?.user?.avatarColor || viewer?.avatarColor || '#00c9b1'},var(--blue)`}
                           />
-                          {(() => {
-                            const viewerId = String(viewer?.user?._id || viewer?._id || '');
-                            const reaction = (status?.reactions || []).find(item =>
-                              getReactionUserId(item) === viewerId
-                            );
-                            const reactionType = REACTION_TYPES.find(
-                              item => item.name === reaction?.type
-                            );
-                            return reactionType ? (
-                              <span
-                                title={reactionType.label}
-                                style={{
-                                  position: 'absolute',
-                                  right: -5,
-                                  bottom: -4,
-                                  fontSize: 18,
-                                  lineHeight: 1,
-                                  textShadow: '0 2px 5px rgba(0,0,0,.58)',
-                                  transform: 'translateZ(0)',
-                                }}
-                              >
-                                {reactionType.emoji}
-                              </span>
-                            ) : null;
-                          })()}
+                          {reactionType && (
+                            <span
+                              title={reactionType.label}
+                              style={{
+                                position: 'absolute',
+                                right: -4,
+                                bottom: -4,
+                                width: 27,
+                                height: 27,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: '50%',
+                                background: '#fff',
+                                fontSize: 13,
+                                lineHeight: 1,
+                                border: '1px solid rgba(15,23,42,.12)',
+                                boxShadow: '0 2px 6px rgba(0,0,0,.2)',
+                              }}
+                            >
+                              <ReactionEmoji type={reactionType.name} size={19} />
+                            </span>
+                          )}
                         </div>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{
@@ -2377,8 +2467,9 @@ function StatusViewer({
                             {formatSeenTime(viewer?.viewedAt || viewer?.createdAt)}
                           </span>
                         </div>
-                      </div>
-                    ));
+                        </div>
+                      );
+                    });
                   })()
                 )}
                 <div style={{
@@ -2398,47 +2489,6 @@ function StatusViewer({
       </div>
 
       
-      {hasReactions && (
-        <div
-          style={{
-            background: 'rgba(0, 0, 0, 0.3)',
-            backdropFilter: 'blur(8px)',
-            padding: '12px 16px',
-            display: 'flex',
-            gap: 12,
-            flexWrap: 'wrap',
-            borderTop: '1px solid rgba(255,255,255,.1)',
-            justifyContent: 'center',
-          }}
-        >
-          {REACTION_TYPES.map(({ emoji, name }) => {
-            const count = reactions[name] || 0;
-            return (
-              count > 0 && (
-                <div
-                  key={name}
-                  style={{
-                    background: 'rgba(255,255,255,.15)',
-                    backdropFilter: 'blur(8px)',
-                    padding: '8px 12px',
-                    borderRadius: '20px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: '#fff',
-                  }}
-                >
-                  <span style={{ fontSize: 16 }}>{emoji}</span>
-                  {count}
-                </div>
-              )
-            );
-          })}
-        </div>
-      )}
-
       
       <div
         onClick={onPrev}
@@ -2466,79 +2516,36 @@ function StatusViewer({
       />
 
       
-      <div
-        style={{
-          padding: '12px 16px 20px',
-          display: 'flex',
-          gap: 10,
-          alignItems: 'flex-end',
-          background: 'rgba(0, 0, 0, 0.2)',
-          backdropFilter: 'blur(8px)',
-        }}
-      >
-        <input
-          value={reply}
-          onChange={(e) => setReply(e.target.value)}
-          onKeyDown={sendReply}
-          placeholder={`Reply to ${owner?.name}…`}
-          style={{
-            flex: 1,
-            background: 'rgba(255,255,255,.15)',
-            border: '1.5px solid rgba(255,255,255,.3)',
-            borderRadius: 32,
-            padding: '12px 20px',
-            color: '#fff',
-            fontSize: 13,
-            outline: 'none',
-            fontFamily: 'var(--font-body)',
-            transition: 'all 0.2s',
-          }}
-          onFocus={(e) => {
-            e.target.style.borderColor = 'rgba(255,255,255,.8)';
-            e.target.style.background = 'rgba(255,255,255,.2)';
-          }}
-          onBlur={(e) => {
-            e.target.style.borderColor = 'rgba(255,255,255,.3)';
-            e.target.style.background = 'rgba(255,255,255,.15)';
-          }}
-        />
-        {REACTION_TYPES.map(({ emoji, name, label }) => (
-          <button
-            key={name}
-            onClick={() => toggleReaction(name)}
-            title={label}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: '50%',
-              background:
-                userReaction === name
-                  ? 'rgba(255,255,255,.3)'
-                  : 'rgba(255,255,255,.15)',
-              border: userReaction === name ? '2px solid #fff' : 'none',
-              fontSize: 20,
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transform: userReaction === name ? 'scale(1.15)' : 'scale(1)',
+      {!isOwnStatus && (
+        <div className={styles.statusReplyFooter}>
+          <input
+            className={styles.statusReplyInput}
+            value={reply}
+            onChange={(e) => {
+              setReply(e.target.value);
+              setIsReplying(true);
             }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'rgba(255,255,255,.25)';
-              e.currentTarget.style.transform = 'scale(1.15)';
-            }}
-            onMouseLeave={(e) => {
-              if (userReaction !== name) {
-                e.currentTarget.style.background = 'rgba(255,255,255,.12)';
-                e.currentTarget.style.transform = 'scale(1)';
-              }
-            }}
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
+            onKeyDown={sendReply}
+            onFocus={() => setIsReplying(true)}
+            onBlur={() => setIsReplying(false)}
+            placeholder={`Reply to ${owner?.name}…`}
+          />
+          {REACTION_TYPES.map(({ name, label }) => {
+            return (
+              <button
+                key={name}
+                type="button"
+                className={`${styles.statusReaction} ${userReaction === name ? styles.statusReactionActive : ''}`}
+                onClick={() => toggleReaction(name)}
+                title={label}
+                aria-label={label}
+              >
+                <ReactionEmoji type={name} size={29} />
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {showDeleteConfirm && (
         <div

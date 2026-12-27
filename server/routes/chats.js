@@ -69,17 +69,17 @@ router.get('/:chatId/messages', protect, async (req, res) => {
   try {
     const { page = 1, limit = 40 } = req.query;
 
+    await Message.updateMany(
+      { chat: req.params.chatId, readBy: { $ne: req.user._id } },
+      { $addToSet: { readBy: req.user._id } }
+    );
+
     const messages = await Message.find({ chat: req.params.chatId, deleted: false })
       .populate('sender', 'name username avatar avatarColor')
       .populate('replyTo')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(Number(limit));
-
-    await Message.updateMany(
-      { chat: req.params.chatId, readBy: { $ne: req.user._id } },
-      { $addToSet: { readBy: req.user._id } }
-    );
 
     res.json({ success: true, messages: messages.reverse() });
   } catch (err) {

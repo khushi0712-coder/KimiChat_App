@@ -5,6 +5,8 @@ import toast from 'react-hot-toast';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
 import { getSocket, initSocket } from '../../utils/socket';
+import styles from './CommunityPanel.module.css';
+import { getCachedPageData, setCachedPageData } from '../../utils/pageDataCache';
 
 const CATEGORIES = ['All', 'Technology', 'Gaming', 'Art & Design', 'Music', 'Sports', 'Education', 'Business'];
 
@@ -22,7 +24,13 @@ const GRADIENT_MAP = {
 export default function CommunityPanel() {
   const { user, setUser } = useAuthStore();
   const { fetchChats, openChat } = useChatStore();
-  const [communities, setCommunities] = useState([]);
+  const cachedCommunities = getCachedPageData(user?._id, 'communities:All:');
+  const initialCommunities = Array.isArray(cachedCommunities) ? cachedCommunities : [];
+  const [communities, setCommunities] = useState(initialCommunities);
+  const [communitiesLoading, setCommunitiesLoading] = useState(
+    !Array.isArray(cachedCommunities) || initialCommunities.length === 0
+  );
+  const [communitiesError, setCommunitiesError] = useState(null);
   const [selected, setSelected] = useState(null);
   const [category, setCategory] = useState('All');
   const [search, setSearch] = useState('');
@@ -38,8 +46,15 @@ export default function CommunityPanel() {
   const [joinCelebration, setJoinCelebration] = useState(null);
   
   const fileRef = useRef(null);
+  const communitiesRequestRef = useRef(0);
+  const communitiesLoadedRef = useRef(initialCommunities.length > 0);
 
   useEffect(() => { fetchCommunities(); }, [category, search]);
+  useEffect(() => {
+    if (communitiesLoadedRef.current) {
+      setCachedPageData(user?._id, `communities:${category}:${search}`, communities);
+    }
+  }, [communities, category, search, user?._id]);
 
   useEffect(() => {
     if (!joinCelebration) return undefined;
@@ -87,13 +102,37 @@ export default function CommunityPanel() {
   }, [selected?._id]);
 
   const fetchCommunities = async () => {
+    const requestId = ++communitiesRequestRef.current;
+    const cacheKey = `communities:${category}:${search}`;
+    const cached = getCachedPageData(user?._id, cacheKey);
+    const hasCachedResults = Array.isArray(cached) && cached.length > 0;
+    if (hasCachedResults) {
+      setCommunities(cached);
+      setCommunitiesLoading(false);
+      communitiesLoadedRef.current = true;
+    } else {
+      setCommunities([]);
+      setCommunitiesLoading(true);
+      communitiesLoadedRef.current = false;
+    }
+    setCommunitiesError(null);
     try {
       const params = {};
       if (category !== 'All') params.category = category;
       if (search) params.q = search;
       const r = await api.get('/community', { params });
-      setCommunities(r.data.communities || []);
-    } catch {}
+      if (requestId !== communitiesRequestRef.current) return;
+      const nextCommunities = r.data.communities || [];
+      communitiesLoadedRef.current = true;
+      setCachedPageData(user?._id, cacheKey, nextCommunities);
+      setCommunities(nextCommunities);
+    } catch (fetchError) {
+      if (requestId !== communitiesRequestRef.current) return;
+      console.error('Failed to fetch communities:', fetchError);
+      setCommunitiesError(fetchError.response?.data?.message || 'Failed to load communities');
+    } finally {
+      if (requestId === communitiesRequestRef.current) setCommunitiesLoading(false);
+    }
   };
 
   const fetchFullDetail = async (id) => {
@@ -235,9 +274,9 @@ export default function CommunityPanel() {
   };
 
   return (
-    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden' }}>
+    <div className={styles.layout}>
       
-      <div style={{ width: 340, background: 'var(--bg-card2)', borderRight: '1px solid var(--border2)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+      <div className={`${styles.list} ${selected ? styles.mobileHidden : ''}`}>
         <div style={{ padding: '24px 20px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
             <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 800, margin: 0 }}>Communities</h1>
@@ -270,7 +309,7 @@ export default function CommunityPanel() {
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '0 0 16px' }}>
           <div style={{ padding: '0 12px' }}>
-            {communities.map(c => {
+            {!communitiesLoading && communities.map(c => {
               const isSelected = selected?._id === c._id;
               return (
                 <div key={c._id} onClick={() => setSelected(c)}
@@ -307,7 +346,13 @@ export default function CommunityPanel() {
               );
             })}
           </div>
-          {communities.length === 0 && (
+          {communitiesError && (
+            <div role="alert" style={{ margin: 16, padding: 16, textAlign: 'center', color: 'var(--text-dim)', background: 'rgba(255,79,163,.08)', border: '1px solid rgba(255,79,163,.2)', borderRadius: 14 }}>
+              <div style={{ marginBottom: 10 }}>{communitiesError}</div>
+              <button type="button" onClick={fetchCommunities} style={{ padding: '8px 14px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--teal-glow)', color: 'var(--teal)', cursor: 'pointer' }}>Try again</button>
+            </div>
+          )}
+          {!communitiesLoading && !communitiesError && communities.length === 0 && (
             <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-dim)' }}>
               <div style={{ fontSize: 52, marginBottom: 16, opacity: 0.5 }}>🏘️</div>
               <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>No communities yet</div>
@@ -324,7 +369,7 @@ export default function CommunityPanel() {
       </div>
 
       
-      <div style={{ flex: 1, background: 'var(--bg-dark)', overflowY: 'auto' }}>
+      <div className={`${styles.detailPane} ${selected ? styles.mobileDetail : ''}`}>
         {!selected ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-dim)', padding: 40, textAlign: 'center' }}>
             <div style={{ position: 'relative', marginBottom: 30 }}>
@@ -351,6 +396,7 @@ export default function CommunityPanel() {
         ) : (
           <CommunityDetail 
             community={fullDetail || selected} 
+            onBack={() => setSelected(null)}
             onJoin={() => joinCommunity(selected._id, selected.name)}
             onLeave={() => leaveCommunity(selected._id, selected.name)}
             joiningCommunity={joiningCommunity}
@@ -477,7 +523,7 @@ export default function CommunityPanel() {
   );
 }
 
-function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
+function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
   const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
   const [leavingCommunity, setLeavingCommunity] = useState(false);
 
@@ -513,11 +559,12 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
   const memberCount = community.members?.length || community.memberCount || 0;
   
   return (
-    <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div className={styles.communityDetail}>
       
-      <div style={{ height: 200, background: community.banner ? `url(${community.banner}) center/cover no-repeat` : `linear-gradient(135deg,${gradient})`, position: 'relative', display: 'flex', alignItems: 'flex-end', padding: '0 32px 32px' }}>
+      <div className={styles.communityBanner} style={{ background: community.banner ? `url(${community.banner}) center/cover no-repeat` : `linear-gradient(135deg,${gradient})` }}>
         <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to bottom, transparent, rgba(0,0,0,0.6))' }} />
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24, position: 'relative', zIndex: 2 }}>
+        <button type="button" className={styles.mobileBack} onClick={onBack} aria-label="Back to communities">←</button>
+        <div className={styles.bannerContent}>
           <div style={{ 
             width: 100, height: 100, borderRadius: 28, 
             background: community.avatar ? `url(${community.avatar}) center/cover no-repeat` : 'rgba(255,255,255,.15)', 
@@ -529,7 +576,7 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
           </div>
           <div style={{ paddingBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 32, fontWeight: 800, color: '#fff', margin: 0, textShadow: '0 2px 10px rgba(0,0,0,0.3)' }}>{community.name}</h1>
+              <h1 className={styles.communityTitle} style={{ fontFamily: 'var(--font-display)', fontSize: 32, fontWeight: 800, color: '#fff', margin: 0, textShadow: '0 2px 10px rgba(0,0,0,0.3)' }}>{community.name}</h1>
               {community.verified && <span title="Verified Hub" style={{ fontSize: 24 }}>🛡️</span>}
             </div>
             <div style={{ fontSize: 14, color: 'rgba(255,255,255,.9)', marginTop: 6, fontWeight: 500 }}>
@@ -540,20 +587,20 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
           </div>
         </div>
         
-        <div style={{ position: 'absolute', top: 32, right: 32, display: 'flex', gap: 12 }}>
-           <button onClick={canLeave ? () => setShowLeaveConfirmation(true) : isMember ? undefined : onJoin} disabled={(isCreator && isMember) || joiningCommunity} style={{ padding: '12px 28px', background: canLeave ? 'rgba(255,68,68,.15)' : '#fff', border: canLeave ? '1px solid rgba(255,68,68,.5)' : 'none', borderRadius: 12, color: canLeave ? '#ff6b6b' : '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: (isCreator && isMember) || joiningCommunity ? 'default' : 'pointer', transition: 'all .2s', opacity: (isCreator && isMember) || joiningCommunity ? 0.7 : 1 }} onMouseEnter={e => { if (!((isCreator && isMember) || joiningCommunity)) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
+        <div className={styles.bannerActions}>
+           <button className={styles.joinButton} onClick={canLeave ? () => setShowLeaveConfirmation(true) : isMember ? undefined : onJoin} disabled={(isCreator && isMember) || joiningCommunity} style={{ padding: '12px 28px', background: canLeave ? 'rgba(255,68,68,.15)' : '#fff', border: canLeave ? '1px solid rgba(255,68,68,.5)' : 'none', borderRadius: 12, color: canLeave ? '#ff6b6b' : '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: (isCreator && isMember) || joiningCommunity ? 'default' : 'pointer', transition: 'all .2s', opacity: (isCreator && isMember) || joiningCommunity ? 0.7 : 1 }} onMouseEnter={e => { if (!((isCreator && isMember) || joiningCommunity)) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
              {isCreator && isMember ? 'Community Owner' : joiningCommunity ? 'Joining…' : canLeave ? 'Leave Community' : 'Join Community'}
            </button>
         </div>
       </div>
 
       
-      <div style={{ padding: '0 32px', borderBottom: '1px solid var(--border2)', display: 'flex', gap: 32, background: 'var(--bg-card)' }}>
+      <div className={styles.tabs}>
          {['About', 'Rooms', 'Members', 'Rules', 'Chat'].map(t => {
            const id = t.toLowerCase();
            if (id === 'chat' && !activeRoom) return null;
            return (
-             <button key={id} onClick={() => setActiveTab(id)} style={{
+             <button key={id} className={styles.tab} onClick={() => setActiveTab(id)} style={{
                padding: '18px 0', background: 'none', border: 'none', borderBottom: activeTab === id ? '3px solid var(--teal)' : '3px solid transparent',
                color: activeTab === id ? 'var(--text)' : 'var(--text-dim)', fontWeight: activeTab === id ? 700 : 500, fontSize: 14, cursor: 'pointer', transition: 'all .2s'
              }}>
@@ -564,9 +611,9 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
       </div>
 
       
-      <div style={{ padding: 32, flex: 1 }}>
+      <div className={styles.detailBody}>
         {activeTab === 'about' && (
-          <div style={{ maxWidth: 1000, display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) 300px', gap: 40 }}>
+          <div className={styles.aboutGrid}>
             <div style={{ minWidth: 0 }}>
               <section style={{ marginBottom: 40 }}>
                 <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800, marginBottom: 16 }}>About the Community</h3>
@@ -588,7 +635,7 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
               </section>
             </div>
 
-            <div style={{ flexShrink: 0 }}>
+            <div className={styles.aboutSidebar}>
                <div style={{ background: 'var(--bg-card2)', borderRadius: 24, padding: 24, border: '1px solid var(--border2)', position: 'sticky', top: 0 }}>
                  <h4 style={{ margin: '0 0 20px', fontSize: 15, fontWeight: 700 }}>Organization Details</h4>
                  
@@ -635,7 +682,7 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
                {isAdmin && <button onClick={onCreateRoom} style={{ padding: '8px 16px', background: 'var(--teal-glow)', border: '1px solid var(--teal)', borderRadius: 10, color: 'var(--teal)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>+ Add Room</button>}
              </div>
 
-             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
+             <div className={styles.roomGrid}>
                 <div style={roomCardStyle}>
                    <div style={roomIconStyle}>🌐</div>
                    <div style={{ flex:1 }}>
@@ -701,7 +748,7 @@ function CommunityDetail({ community, onJoin, onLeave, joiningCommunity, gradien
                {isAdmin && <button onClick={onAddMember} style={{ padding: '8px 16px', background: 'var(--teal-glow)', border: '1px solid var(--teal)', borderRadius: 10, color: 'var(--teal)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>+ Add Member</button>}
              </div>
              
-             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
+             <div className={styles.memberGrid}>
                 {(community.members || []).map((m, i) => {
                   const isOwner = m._id === community.creator?._id || m._id === community.creator;
                   const isMe = m._id === currentUser?._id;

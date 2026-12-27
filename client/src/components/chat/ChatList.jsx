@@ -620,7 +620,7 @@ const cancelBtnStyle = {
 export default function ChatList({ className }) {
   const { user } = useAuthStore();
   const navigate = useNavigate();
-  const { chats, activeChat, setActiveChat, fetchMessages, unread } = useChatStore();
+  const { chats, activeChat, setActiveChat, fetchMessages, unread, removeChat } = useChatStore();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
@@ -629,9 +629,18 @@ export default function ChatList({ className }) {
   const [hoveredChatId, setHoveredChatId] = useState(null);
   const [itemMenuId, setItemMenuId] = useState(null);
   const [modal, setModal] = useState(null); 
+  const [hiddenChats, setHiddenChats] = useState(() => {
+    if (!user?._id) return {};
+    try {
+      return JSON.parse(localStorage.getItem(`kc_hidden_chats_${user._id}`) || '{}');
+    } catch {
+      return {};
+    }
+  });
   
   const [pinnedChats, setPinnedChats] = useState(() => JSON.parse(localStorage.getItem('kc_pinned_chats') || '[]'));
   const [mutedChats, setMutedChats] = useState(() => JSON.parse(localStorage.getItem('kc_muted_chats') || '[]'));
+  const clearedAtByChat = JSON.parse(localStorage.getItem('kc_cleared_at') || '{}');
 
   const menuRef = useRef(null);
   const filterRef = useRef(null);
@@ -645,6 +654,39 @@ export default function ChatList({ className }) {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
+  useEffect(() => {
+    if (!user?._id) {
+      setHiddenChats({});
+      return;
+    }
+    try {
+      setHiddenChats(JSON.parse(localStorage.getItem(`kc_hidden_chats_${user._id}`) || '{}'));
+    } catch {
+      setHiddenChats({});
+    }
+  }, [user?._id]);
+
+  useEffect(() => {
+    const reopenedChatId = activeChat?._id;
+    const newMessageChatIds = chats
+      .filter(chat => {
+        const hiddenAt = hiddenChats[chat._id];
+        return hiddenAt && chat.lastMessage?.createdAt
+          && new Date(chat.lastMessage.createdAt) > new Date(hiddenAt);
+      })
+      .map(chat => chat._id);
+    const chatsToUnhide = new Set([
+      ...(reopenedChatId && hiddenChats[reopenedChatId] ? [reopenedChatId] : []),
+      ...newMessageChatIds,
+    ]);
+    if (!chatsToUnhide.size || !user?._id) return;
+
+    const nextHiddenChats = { ...hiddenChats };
+    chatsToUnhide.forEach(chatId => delete nextHiddenChats[chatId]);
+    setHiddenChats(nextHiddenChats);
+    localStorage.setItem(`kc_hidden_chats_${user._id}`, JSON.stringify(nextHiddenChats));
+  }, [activeChat?._id, chats, hiddenChats, user?._id]);
+
   const handleSelect = (chat) => {
     setActiveChat(chat);
     fetchMessages(chat._id);
@@ -652,6 +694,9 @@ export default function ChatList({ className }) {
 
     const filtered = chats
     .filter(c => {
+        const hiddenAt = hiddenChats[c._id];
+        if (hiddenAt && (!c.lastMessage?.createdAt
+          || new Date(c.lastMessage.createdAt) <= new Date(hiddenAt))) return false;
       const name = getChatDisplayName(c, user._id);
       const matchSearch = name.toLowerCase().includes(search.toLowerCase());
       if (!matchSearch) return false;
@@ -688,9 +733,15 @@ export default function ChatList({ className }) {
   };
 
   const deleteChatLocally = (chatId) => {
-    
-    
-    toast.error('Chat deleted locally');
+    const deletedAt = new Date().toISOString();
+    const nextHiddenChats = { ...hiddenChats, [chatId]: deletedAt };
+    setHiddenChats(nextHiddenChats);
+    localStorage.setItem(`kc_hidden_chats_${user._id}`, JSON.stringify(nextHiddenChats));
+    const clearedAt = JSON.parse(localStorage.getItem('kc_cleared_at') || '{}');
+    clearedAt[chatId] = deletedAt;
+    localStorage.setItem('kc_cleared_at', JSON.stringify(clearedAt));
+    removeChat(chatId);
+    toast.success('Chat and messages removed from your side');
     setItemMenuId(null);
   };
 
@@ -899,7 +950,12 @@ export default function ChatList({ className }) {
           {filtered.map(chat => {
             const name = getChatDisplayName(chat, user._id);
             const other = chat.participants?.find(p => p._id !== user._id);
-            const lastMsg = chat.lastMessage;
+            const storedLastMsg = chat.lastMessage;
+            const clearedAt = clearedAtByChat[chat._id];
+            const lastMsgWasCleared = Boolean(storedLastMsg?.createdAt
+              && clearedAt
+              && new Date(storedLastMsg.createdAt) <= new Date(clearedAt));
+            const lastMsg = lastMsgWasCleared ? null : storedLastMsg;
             const count = unread[chat._id] || 0;
             const isActive = activeChat?._id === chat._id;
 
@@ -924,7 +980,11 @@ export default function ChatList({ className }) {
                     src={chat.isAI ? null : (chat.isGroup ? chat.avatar : other?.avatar)}
                     size={46}
                     online={chat.isAI ? true : (chat.isGroup ? false : other?.isOnline)}
-                    gradient={chat.isAI ? 'var(--teal),var(--blue)' : null}
+                    gradient={chat.isAI
+                      ? 'var(--teal),var(--blue)'
+                      : chat.isGroup
+                        ? null
+                        : `${other?.avatarColor || '#00c9b1'},var(--blue)`}
                     emoji={chat.isAI ? '🤖' : (chat.isGroup ? '👥' : null)}
                   />
                 </div>
@@ -986,11 +1046,13 @@ export default function ChatList({ className }) {
                       whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                       fontWeight: count > 0 ? 500 : 400,
                     }}>
-                      {lastMsg
+                      {lastMsgWasCleared
+                        ? ''
+                        : lastMsg
                         ? lastMsg.type === 'image' ? '📸 Photo'
                           : lastMsg.type === 'audio' ? '🎵 Audio'
                             : lastMsg.content
-                        : 'No messages yet'}
+                        : ''}
                     </span>
                     {count > 0 && (
                       <span style={{

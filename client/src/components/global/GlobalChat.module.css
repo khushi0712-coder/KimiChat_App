@@ -1,0 +1,83 @@
+.layout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.roomList {
+  width: 260px;
+  min-width: 260px;
+  background: var(--bg-card2);
+  border-right: 1px solid var(--border2);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.chatPane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-dark);
+  overflow: hidden;
+}
+
+.roomSearch {
+  padding: 10px 0;
+  margin-top: 12px;
+}
+
+.mobileBackButton {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .roomList {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    border-right: 0;
+  }
+
+  .mobileHidden {
+    display: none;
+  }
+
+  .chatPane {
+    display: none;
+  }
+
+  .chatPane.mobileChatVisible {
+    display: flex;
+    width: 100%;
+    flex: 1;
+  }
+
+  .roomSearch {
+    padding: 10px 12px;
+  }
+
+  .chatPane > div:first-child {
+    padding: 10px 12px !important;
+    gap: 8px !important;
+  }
+
+  .mobileBackButton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--border2);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .06);
+    color: var(--text);
+    font-size: 22px;
+    cursor: pointer;
+  }
+}

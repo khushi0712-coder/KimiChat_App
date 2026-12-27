@@ -2,6 +2,8 @@ const express = require('express');
 const statusRouter = express.Router();
 const upload = require('../config/multer');
 const Status = require('../models/Status');
+const Chat = require('../models/Chat');
+const Message = require('../models/Message');
 const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 const fs = require('fs');
@@ -172,22 +174,90 @@ statusRouter.put('/:id/view', protect, async (req, res) => {
 
 statusRouter.post('/:id/reply', protect, async (req, res) => {
   try {
-    const { message } = req.body;
-    const status = await Status.findByIdAndUpdate(
-      req.params.id,
-      { $push: { replies: { userId: req.user._id, message } } },
-      { new: true }
-    )
-      .populate('userId', 'name username avatar avatarColor')
-      .populate('reactions.user', 'name avatar avatarColor')
-      .populate('replies.userId', 'name avatar')
-      .populate('views', 'name avatar avatarColor')
-      .populate('viewRecords.user', 'name avatar avatarColor');
+    const messageText = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+    if (!messageText) {
+      return res.status(400).json({ success: false, message: 'Reply cannot be empty' });
+    }
+
+    const status = await Status.findById(req.params.id);
+    if (!status) {
+      return res.status(404).json({ success: false, message: 'Status not found' });
+    }
+
+    const ownerId = String(status.userId);
+    if (ownerId === String(req.user._id)) {
+      return res.status(400).json({ success: false, message: 'You cannot reply to your own status' });
+    }
+
+    const owner = await User.findById(ownerId).select('name username avatar avatarColor');
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'Status owner not found' });
+    }
+
+    let chat = await Chat.findOne({
+      isGroup: false,
+      isAI: false,
+      participants: { $all: [req.user._id, owner._id], $size: 2 },
+    });
+
+    if (!chat) {
+      chat = await Chat.create({
+        participants: [req.user._id, owner._id],
+      });
+    }
+
+    const message = await Message.create({
+      chat: chat._id,
+      sender: req.user._id,
+      content: messageText,
+      statusReply: {
+        statusId: String(status._id),
+        ownerId,
+        ownerName: owner.name || '',
+        statusType: status.type,
+        preview: status.content || status.fileName || '',
+        fileUrl: status.fileUrl || '',
+        background: status.bg || '',
+      },
+      readBy: [req.user._id],
+    });
+
+    if (!Array.isArray(status.replies)) status.replies = [];
+    status.replies.push({ userId: req.user._id, message: messageText });
+    try {
+      await status.save();
+    } catch (err) {
+      await Message.deleteOne({ _id: message._id });
+      throw err;
+    }
+
+    await Chat.findByIdAndUpdate(chat._id, {
+      lastMessage: message._id,
+      updatedAt: new Date(),
+    });
+
+    const populatedMessage = await message.populate('sender', 'name username avatar avatarColor');
+    await status.populate([
+      { path: 'userId', select: 'name username avatar avatarColor' },
+      { path: 'reactions.user', select: 'name avatar avatarColor' },
+      { path: 'replies.userId', select: 'name avatar' },
+      { path: 'views', select: 'name avatar avatarColor' },
+      { path: 'viewRecords.user', select: 'name avatar avatarColor' },
+    ]);
 
     const io = req.app.get('io');
-    if (io) io.emit('status:updated', status);
-    res.json({ success: true, status });
+    if (io) {
+      const chatId = String(chat._id);
+      const participants = chat.participants.map(id => `user:${id}`);
+      io.to([`chat:${chatId}`, ...participants]).emit('message:new', {
+        chatId,
+        message: populatedMessage,
+      });
+      io.emit('status:updated', status);
+    }
+    res.status(201).json({ success: true, status, message: populatedMessage });
   } catch (err) {
+    console.error('Failed to send status reply:', err);
     res.status(500).json({ success: false, message: err.message });
   }
 });

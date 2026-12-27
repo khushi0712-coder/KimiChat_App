@@ -12,6 +12,15 @@ const messageSchema = new mongoose.Schema({
     label: String,
     bg: String,
   },
+  statusReply: {
+    statusId: String,
+    ownerId: String,
+    ownerName: String,
+    statusType: String,
+    preview: String,
+    fileUrl: String,
+    background: String,
+  },
   fileName:{ type: String, default: '' },
   isAI:    { type: Boolean, default: false },
 

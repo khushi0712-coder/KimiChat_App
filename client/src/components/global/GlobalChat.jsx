@@ -6,6 +6,41 @@ import { getSocket, initSocket } from '../../utils/socket';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import { toast } from 'react-hot-toast';
+import styles from './GlobalChat.module.css';
+import { getCachedPageData, setCachedPageData } from '../../utils/pageDataCache';
+
+function PanelError({ message, onRetry }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        margin: 16,
+        padding: 16,
+        textAlign: 'center',
+        color: 'var(--text-dim)',
+        background: 'rgba(255,79,163,.08)',
+        border: '1px solid rgba(255,79,163,.2)',
+        borderRadius: 14,
+      }}
+    >
+      <div style={{ marginBottom: 10 }}>{message}</div>
+      <button
+        type="button"
+        onClick={onRetry}
+        style={{
+          padding: '8px 14px',
+          border: '1px solid var(--border)',
+          borderRadius: 10,
+          background: 'var(--teal-glow)',
+          color: 'var(--teal)',
+          cursor: 'pointer',
+        }}
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
 
 function InviteModal({ room, onClose, socket, sender }) {
   const [query, setQuery] = useState('');
@@ -481,14 +516,28 @@ const tabStyle = { flex: 1, textAlign: 'center', padding: '8px', cursor: 'pointe
 export default function GlobalChat() {
   const { user } = useAuthStore();
   const { invitations, removeInvitation } = useChatStore();
-  const [rooms, setRooms] = useState([]);
-  const [activeRoom, setActiveRoom] = useState(null);
+  const cachedRooms = getCachedPageData(user?._id, 'global-rooms');
+  const initialRooms = Array.isArray(cachedRooms) ? cachedRooms : [];
+  const initialActiveRoom = initialRooms[0] || null;
+  const cachedInitialMessages = initialActiveRoom
+    ? getCachedPageData(user?._id, `global-messages:${initialActiveRoom.id}`)
+    : undefined;
+  const [rooms, setRooms] = useState(initialRooms);
+  const [roomsLoading, setRoomsLoading] = useState(
+    !Array.isArray(cachedRooms) || initialRooms.length === 0
+  );
+  const [roomsError, setRoomsError] = useState(null);
+  const [activeRoom, setActiveRoom] = useState(initialActiveRoom);
+  const [mobileRoomOpen, setMobileRoomOpen] = useState(false);
   const [input, setInput] = useState('');
   const [roomQuery, setRoomQuery] = useState('');
   const [showOptions, setShowOptions] = useState(false);
   const [typers, setTypers] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(
+    Array.isArray(cachedInitialMessages) ? cachedInitialMessages : []
+  );
+  const [messagesError, setMessagesError] = useState(null);
   const [pinnedRooms, setPinnedRooms] = useState(() => JSON.parse(localStorage.getItem('pinned_rooms') || '[]'));
   const [mutedRooms, setMutedRooms] = useState(() => JSON.parse(localStorage.getItem('muted_rooms') || '[]'));
   const [showPicker, setShowPicker] = useState(false);
@@ -504,6 +553,10 @@ export default function GlobalChat() {
   const [msgSearchQuery, setMsgSearchQuery] = useState('');
   const [pickerTab, setPickerTab] = useState('emoji');
   const endRef = useRef(null);
+  const roomsLoadedRef = useRef(initialRooms.length > 0);
+  const messagesLoadedRoomRef = useRef(
+    Array.isArray(cachedInitialMessages) ? initialActiveRoom?.id : null
+  );
   const socket = getSocket() || initSocket(user?._id);
   const fileInputRef = useRef(null);
   const recorderRef = useRef(null);
@@ -575,16 +628,36 @@ export default function GlobalChat() {
   useEffect(() => {
     fetchRooms();
   }, []);
+  useEffect(() => {
+    if (roomsLoadedRef.current) {
+      setCachedPageData(user?._id, 'global-rooms', rooms);
+    }
+  }, [rooms, user?._id]);
 
   const fetchRooms = async () => {
+    if (!roomsLoadedRef.current) setRoomsLoading(true);
+    setRoomsError(null);
     try {
       const res = await api.get('/global/rooms');
       if (res.data.success) {
-        setRooms(res.data.rooms);
-        if (!activeRoom) setActiveRoom(res.data.rooms[0]);
+        const nextRooms = Array.isArray(res.data.rooms) ? res.data.rooms : [];
+        roomsLoadedRef.current = true;
+        setCachedPageData(user?._id, 'global-rooms', nextRooms);
+        setRooms(nextRooms);
+        setActiveRoom(previous =>
+          (previous && nextRooms.find(room => room.id === previous.id))
+          || nextRooms[0]
+          || null
+        );
+      } else {
+        setRoomsError(res.data.message || 'Failed to load global rooms');
       }
     } catch (err) {
+      console.error('Failed to load global rooms:', err);
+      setRoomsError(err.response?.data?.message || 'Failed to load global rooms');
       toast.error('Failed to load global rooms');
+    } finally {
+      setRoomsLoading(false);
     }
   };
 
@@ -608,13 +681,38 @@ export default function GlobalChat() {
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
   const loadMessages = async (room) => {
-    setLoading(true);
+    const cachedMessages = getCachedPageData(user?._id, `global-messages:${room}`);
+    const hasCachedMessages = Array.isArray(cachedMessages);
+    if (hasCachedMessages) {
+      setMessages(cachedMessages);
+      messagesLoadedRoomRef.current = room;
+    } else {
+      setMessages([]);
+      messagesLoadedRoomRef.current = null;
+      setLoading(true);
+    }
+    setMessagesError(null);
     try {
       const res = await api.get(`/global/${room}/messages`);
-      setMessages(res.data.messages || []);
-    } catch { setMessages([]); }
-    setLoading(false);
+      const nextMessages = res.data.messages || [];
+      setCachedPageData(user?._id, `global-messages:${room}`, nextMessages);
+      messagesLoadedRoomRef.current = room;
+      setMessages(nextMessages);
+    } catch (err) {
+      console.error('Failed to load room messages:', err);
+      if (!hasCachedMessages) {
+        setMessages([]);
+        setMessagesError(err.response?.data?.message || 'Failed to load messages');
+      }
+    } finally {
+      setLoading(false);
+    }
   };
+  useEffect(() => {
+    if (activeRoom?.id && messagesLoadedRoomRef.current === activeRoom.id) {
+      setCachedPageData(user?._id, `global-messages:${activeRoom.id}`, messages);
+    }
+  }, [activeRoom?.id, messages, user?._id]);
 
   const handleNewMsg = (payload) => {
     const msg = payload.message || payload;
@@ -660,7 +758,7 @@ export default function GlobalChat() {
     localStorage.setItem('global_cleared_at', JSON.stringify(cleared));
     setMessages([]);
     setShowOptions(false);
-    toast.error('Chat history cleared');
+
   };
 
   const handleTyping = ({ name, isTyping }) => {
@@ -669,9 +767,19 @@ export default function GlobalChat() {
   };
 
   const switchRoom = (room) => {
+    setMobileRoomOpen(true);
+    if (room.id === activeRoom?.id) {
+      setShowOptions(false);
+      return;
+    }
     if (socket && activeRoom) socket.emit('global:leave', activeRoom.id);
     setActiveRoom(room);
-    setMessages([]);
+    const nextMessages = getCachedPageData(user?._id, `global-messages:${room.id}`);
+    const hasCachedMessages = Array.isArray(nextMessages);
+    setMessages(hasCachedMessages ? nextMessages : []);
+    messagesLoadedRoomRef.current = hasCachedMessages ? room.id : null;
+    setLoading(!hasCachedMessages);
+    setMessagesError(null);
     setShowOptions(false);
   };
 
@@ -822,7 +930,7 @@ export default function GlobalChat() {
   const canInvite = activeRoom?.type === 'public' || isOwner;
 
   return (
-    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden' }}>
+    <div className={styles.layout}>
       <style>{`
         @keyframes pulse {
           0% { opacity: 1; }
@@ -904,7 +1012,7 @@ export default function GlobalChat() {
       )}
       
       
-      <div style={{ width: 260, background: 'var(--bg-card2)', borderRight: '1px solid var(--border2)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+      <div className={`${styles.roomList} ${mobileRoomOpen ? styles.mobileHidden : ''}`}>
         <div style={{ padding: '20px 16px 12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 700 }}>🌐 Rooms</div>
@@ -918,7 +1026,7 @@ export default function GlobalChat() {
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 4 }}>Join a public room</div>
         </div>
-          <div style={{ padding: '10px 0', marginTop: 12 }}>
+          <div className={styles.roomSearch}>
              <div style={{ position: 'relative' }}>
                 <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 12, opacity: 0.5 }}>🔍</span>
                 <input 
@@ -956,15 +1064,33 @@ export default function GlobalChat() {
               </div>
             );
           })}
+          {roomsError && (
+            <PanelError message={roomsError} onRetry={fetchRooms} />
+          )}
+          {!roomsLoading && !roomsError && sortedRooms.length === 0 && (
+            <div style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--text-dim)', fontSize: 13 }}>
+              {rooms.length === 0
+                ? 'No public rooms yet.'
+                : `No rooms match "${roomQuery}".`}
+            </div>
+          )}
         </div>
       </div>
  
       
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--bg-dark)', overflow: 'hidden' }}>
+      <div className={`${styles.chatPane} ${mobileRoomOpen ? styles.mobileChatVisible : ''}`}>
         
         <div style={{ padding: '14px 20px', background: 'var(--bg-card)', borderBottom: '1px solid var(--border2)', display: 'flex', alignItems: 'center', gap: 12 }}>
           {activeRoom && (
             <>
+              <button
+                type="button"
+                className={styles.mobileBackButton}
+                onClick={() => setMobileRoomOpen(false)}
+                aria-label="Back to rooms"
+              >
+                ←
+              </button>
               <div style={{ width: 42, height: 42, borderRadius: 12, background: 'linear-gradient(135deg,var(--teal),var(--blue))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>
                 {activeRoom.emoji}
               </div>
@@ -1021,7 +1147,12 @@ export default function GlobalChat() {
 
         
         <div style={{ flex: 1, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {loading && <div style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: 13 }}>Loading…</div>}
+          {!loading && messagesError && (
+            <PanelError
+              message={messagesError}
+              onRetry={() => activeRoom && loadMessages(activeRoom.id)}
+            />
+          )}
           {filteredMessages.map((msg, i) => {
             const isMe = msg.sender?._id === user._id;
             return (

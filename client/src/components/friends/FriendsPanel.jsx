@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
 import { getSocket, initSocket } from '../../utils/socket';
@@ -6,77 +6,135 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import toast from 'react-hot-toast';
+import { getCachedPageData, setCachedPageData } from '../../utils/pageDataCache';
 
 export default function FriendsPanel({ onStartCall }) {
   const { user, setUser } = useAuthStore();
   const { openDirectChat } = useChatStore();
   const navigate = useNavigate();
+  const cachedFriends = getCachedPageData(user?._id, 'friends');
+  const cachedRequests = getCachedPageData(user?._id, 'friend-requests');
+  const cachedRandomUsers = getCachedPageData(user?._id, 'random-friends');
 
   const [tab, setTab] = useState('list');
-  const [friends, setFriends] = useState([]);
-  const [requests, setRequests] = useState([]);
-  const [randomUsers, setRandomUsers] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [friends, setFriends] = useState(Array.isArray(cachedFriends) ? cachedFriends : []);
+  const [friendsLoading, setFriendsLoading] = useState(
+    !Array.isArray(cachedFriends) || cachedFriends.length === 0
+  );
+  const [friendsError, setFriendsError] = useState(null);
+  const [requests, setRequests] = useState(Array.isArray(cachedRequests) ? cachedRequests : []);
+  const [requestsLoading, setRequestsLoading] = useState(
+    !Array.isArray(cachedRequests) || cachedRequests.length === 0
+  );
+  const [requestsError, setRequestsError] = useState(null);
+  const [randomUsers, setRandomUsers] = useState(Array.isArray(cachedRandomUsers) ? cachedRandomUsers : []);
+  const [loading, setLoading] = useState(
+    !Array.isArray(cachedRandomUsers) || cachedRandomUsers.length === 0
+  );
+  const [randomError, setRandomError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(null);
+  const friendsLoadedRef = useRef(Array.isArray(cachedFriends) && cachedFriends.length > 0);
+  const requestsLoadedRef = useRef(Array.isArray(cachedRequests) && cachedRequests.length > 0);
+  const randomLoadedRef = useRef(Array.isArray(cachedRandomUsers));
+  const randomRequestRef = useRef(false);
+  const searchRequestRef = useRef(0);
 
   
   const fetchFriends = useCallback(async () => {
+    if (!friendsLoadedRef.current) {
+      setFriendsLoading(true);
+      setFriendsError(null);
+    }
     try {
       const res = await api.get('/friends');
-      setFriends(Array.isArray(res.data?.friends) ? res.data.friends : []);
+      const nextFriends = Array.isArray(res.data?.friends) ? res.data.friends : [];
+      setCachedPageData(user?._id, 'friends', nextFriends);
+      setFriends(nextFriends);
+      friendsLoadedRef.current = true;
+      setFriendsError(null);
     } catch (error) {
       console.error('Failed to fetch friends:', error);
       toast.error('Failed to load friends');
-      setFriends([]);
+      setFriendsError(error.response?.data?.message || 'Failed to load friends');
+      if (!friendsLoadedRef.current) setFriends([]);
+    } finally {
+      setFriendsLoading(false);
     }
-  }, []);
+  }, [user?._id]);
 
   
   const fetchRequests = useCallback(async () => {
+    if (!requestsLoadedRef.current) {
+      setRequestsLoading(true);
+      setRequestsError(null);
+    }
     try {
       const res = await api.get('/friends/requests');
-      setRequests(Array.isArray(res.data?.requests) ? res.data.requests : []);
+      const nextRequests = Array.isArray(res.data?.requests) ? res.data.requests : [];
+      setCachedPageData(user?._id, 'friend-requests', nextRequests);
+      setRequests(nextRequests);
+      requestsLoadedRef.current = true;
+      setRequestsError(null);
     } catch (error) {
       console.error('Failed to fetch requests:', error);
-      setRequests([]);
+      setRequestsError(error.response?.data?.message || 'Failed to load friend requests');
+      if (!requestsLoadedRef.current) setRequests([]);
+    } finally {
+      setRequestsLoading(false);
     }
-  }, []);
+  }, [user?._id]);
 
   
   const fetchRandom = useCallback(async () => {
+    if (randomRequestRef.current) return;
+    randomRequestRef.current = true;
     setLoading(true);
+    setRandomError(null);
     try {
       const res = await api.get('/users/random');
-      setRandomUsers(Array.isArray(res.data?.users) ? res.data.users : []);
+      const nextUsers = Array.isArray(res.data?.users) ? res.data.users : [];
+      randomLoadedRef.current = true;
+      setCachedPageData(user?._id, 'random-friends', nextUsers);
+      setRandomUsers(nextUsers);
     } catch (error) {
       console.error('Failed to fetch random users:', error);
-      setRandomUsers([]);
+      setRandomError(error.response?.data?.message || 'Failed to load suggestions');
+      if (!randomLoadedRef.current) setRandomUsers([]);
       toast.error('Failed to load suggestions');
     } finally {
+      randomRequestRef.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [user?._id]);
 
   
   const handleSearch = useCallback(async (query) => {
     setSearchQuery(query);
+    const requestId = ++searchRequestRef.current;
+    setSearchError(null);
     
     if (!query?.trim()) {
       setSearchResults([]);
+      setSearchLoading(false);
       return;
     }
 
     setSearchLoading(true);
+    setSearchResults([]);
     try {
       const res = await api.get(`/users/search?q=${encodeURIComponent(query)}`);
+      if (requestId !== searchRequestRef.current) return;
       setSearchResults(Array.isArray(res.data?.users) ? res.data.users : []);
     } catch (error) {
+      if (requestId !== searchRequestRef.current) return;
       console.error('Search failed:', error);
       setSearchResults([]);
+      setSearchError(error.response?.data?.message || 'Search failed');
     } finally {
-      setSearchLoading(false);
+      if (requestId === searchRequestRef.current) setSearchLoading(false);
     }
   }, []);
 
@@ -213,6 +271,18 @@ export default function FriendsPanel({ onStartCall }) {
     };
   }, [fetchFriends, fetchRequests, fetchRandom, user, setUser]);
 
+  useEffect(() => {
+    if (friendsLoadedRef.current) {
+      setCachedPageData(user?._id, 'friends', friends);
+    }
+    if (requestsLoadedRef.current) {
+      setCachedPageData(user?._id, 'friend-requests', requests);
+    }
+    if (randomLoadedRef.current) {
+      setCachedPageData(user?._id, 'random-friends', randomUsers);
+    }
+  }, [friends, requests, randomUsers, user?._id]);
+
   
   const filteredFriends = useMemo(() => {
     if (!searchQuery?.trim()) return friends;
@@ -290,9 +360,9 @@ export default function FriendsPanel({ onStartCall }) {
         
         <div style={{ display: 'flex', gap: 10 }}>
           {[
-            { key: 'list', label: 'Friends', count: friends.length },
-            { key: 'requests', label: 'Requests', count: requests.length },
-            { key: 'random', label: '🎲 Discover', count: null },
+            { key: 'list', label: 'Friends', count: friendsLoading && friends.length === 0 ? null : friends.length },
+            { key: 'requests', label: 'Requests', count: requestsLoading && requests.length === 0 ? null : requests.length },
+            { key: 'random', label: 'Discover', count: null },
           ].map(({ key, label, count }) => (
             <button
               key={key}
@@ -376,7 +446,12 @@ export default function FriendsPanel({ onStartCall }) {
               />
             </div>
 
-            {filteredFriends.length > 0 ? (
+            {friendsError && friends.length > 0 && (
+              <LoadError message={friendsError} onRetry={fetchFriends} />
+            )}
+            {friendsError && friends.length === 0 ? (
+              <LoadError message={friendsError} onRetry={fetchFriends} />
+            ) : filteredFriends.length > 0 ? (
               filteredFriends.map(friend => (
                 <FriendCard
                   key={friend._id}
@@ -406,7 +481,7 @@ export default function FriendsPanel({ onStartCall }) {
                   ]}
                 />
               ))
-            ) : (
+            ) : !friendsLoading && (
               <EmptyState
                 icon="👥"
                 title={searchQuery ? 'No friends found' : 'No friends yet'}
@@ -431,10 +506,12 @@ export default function FriendsPanel({ onStartCall }) {
               color: 'var(--text-dim)',
               margin: 0
             }}>
-              Pending Requests ({requests.length})
+              Pending Requests{requestsLoading ? '' : ` (${requests.length})`}
             </h2>
 
-            {requests.length > 0 ? (
+            {requestsError && requests.length === 0 ? (
+              <LoadError message={requestsError} onRetry={fetchRequests} />
+            ) : requests.length > 0 ? (
               requests.map(request => {
                 if (!request?.from) return null;
                 return (
@@ -463,7 +540,7 @@ export default function FriendsPanel({ onStartCall }) {
                   />
                 );
               })
-            ) : (
+            ) : !requestsLoading && (
               <EmptyState
                 icon="📭"
                 title="No pending requests"
@@ -508,26 +585,26 @@ export default function FriendsPanel({ onStartCall }) {
               </p>
               <button
                 onClick={fetchRandom}
-                disabled={loading}
                 aria-label="Refresh suggestions"
                 style={{
                   padding: '11px 28px',
-                  background: loading ? 'var(--text-dim)' : 'linear-gradient(90deg, var(--teal), var(--blue))',
+                  background: 'linear-gradient(90deg, var(--teal), var(--blue))',
                   border: 'none',
                   borderRadius: 12,
                   color: '#fff',
                   fontFamily: 'var(--font-display)',
                   fontSize: 15,
                   fontWeight: 600,
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                  opacity: loading ? 0.7 : 1,
+                  cursor: 'pointer',
                   transition: 'all 0.2s'
                 }}>
-                {loading ? '⏳ Loading...' : '🔄 Refresh Suggestions'}
+                🔄 Refresh Suggestions
               </button>
             </div>
 
-            {randomUsers.length > 0 ? (
+            {randomError && randomUsers.length === 0 ? (
+              <LoadError message={randomError} onRetry={fetchRandom} />
+            ) : randomUsers.length > 0 ? (
               randomUsers.map(user => (
                 <FriendCard
                   key={user._id}
@@ -551,7 +628,7 @@ export default function FriendsPanel({ onStartCall }) {
                   ]}
                 />
               ))
-            ) : (
+            ) : !loading && (
               <EmptyState
                 icon="🌍"
                 title="No new suggestions"
@@ -609,20 +686,11 @@ export default function FriendsPanel({ onStartCall }) {
                 onFocus={e => e.target.style.borderColor = 'var(--teal)'}
                 onBlur={e => e.target.style.borderColor = 'var(--border2)'}
               />
-              {searchLoading && (
-                <span style={{
-                  position: 'absolute',
-                  right: 14,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  fontSize: 14
-                }}>
-                  ⏳
-                </span>
-              )}
             </div>
 
-            {searchResults.length > 0 ? (
+            {!searchLoading && searchError ? (
+              <LoadError message={searchError} onRetry={() => handleSearch(searchQuery)} />
+            ) : !searchLoading && searchResults.length > 0 ? (
               searchResults.map(searchUser => (
                 <FriendCard
                   key={searchUser._id}
@@ -640,7 +708,7 @@ export default function FriendsPanel({ onStartCall }) {
                 />
               ))
             ) : (
-              searchQuery && (
+              searchQuery && !searchLoading && (
                 <EmptyState
                   icon="🔍"
                   title="No users found"
@@ -822,6 +890,39 @@ function EmptyState({ icon, title, subtitle }) {
       <p style={{ fontSize: 13, margin: 0 }}>
         {subtitle}
       </p>
+    </div>
+  );
+}
+
+function LoadError({ message, onRetry }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        margin: '20px 0',
+        padding: 16,
+        textAlign: 'center',
+        color: 'var(--text-dim)',
+        background: 'rgba(255,79,163,.08)',
+        border: '1px solid rgba(255,79,163,.2)',
+        borderRadius: 14,
+      }}
+    >
+      <div style={{ marginBottom: 10 }}>{message}</div>
+      <button
+        type="button"
+        onClick={onRetry}
+        style={{
+          padding: '8px 14px',
+          border: '1px solid var(--border)',
+          borderRadius: 10,
+          background: 'var(--teal-glow)',
+          color: 'var(--teal)',
+          cursor: 'pointer',
+        }}
+      >
+        Try again
+      </button>
     </div>
   );
 }

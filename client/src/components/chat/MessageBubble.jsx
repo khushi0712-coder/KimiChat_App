@@ -3,11 +3,14 @@ import Avatar from '../ui/Avatar';
 import api from '../../utils/api';
 import useAuthStore from '../../context/authStore';
 import { toast } from 'react-hot-toast';
+import { useNavigate } from 'react-router-dom';
+import { Image as ImageIcon } from 'lucide-react';
 
 const EMOJI_REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
 export default function MessageBubble({ message, isMe, showAvatar, isAI, searchHighlight }) {
   const { user } = useAuthStore();
+  const navigate = useNavigate();
   const [showReact, setShowReact] = useState(false);
   const [localReactions, setLocalReactions] = useState(message.reactions || []);
   const [hoveredEmoji, setHoveredEmoji] = useState(null);
@@ -25,6 +28,12 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
 
   const isDeleted = message.deleted;
   const senderName = message.sender?.name || 'Unknown';
+  const statusReply = message.statusReply;
+  const hasStatusReply = Boolean(statusReply?.statusId);
+  const senderId = message.sender?._id || message.sender;
+  const isReadByOther = (message.readBy || []).some(
+    reader => String(reader?._id || reader) !== String(senderId)
+  );
 
   const renderContent = () => {
     const rawContent = isDeleted ? '🚫 This message was deleted' : message.content;
@@ -137,6 +146,7 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
       style={{
         display: 'flex', gap: 10, alignItems: 'flex-end',
         flexDirection: isMe ? 'row-reverse' : 'row',
+        width: '100%',
         marginBottom: 2, position: 'relative',
       }}
       onMouseEnter={() => setShowReact(true)}
@@ -148,8 +158,9 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
           {showAvatar && (
             <Avatar
               name={isAI ? 'Kimi AI' : senderName}
+              src={isAI ? null : message.sender?.avatar}
               size={30}
-              gradient={isAI ? 'var(--teal),var(--blue)' : 'var(--purple),var(--blue)'}
+              gradient={isAI ? 'var(--teal),var(--blue)' : `${message.sender?.avatarColor || '#00c9b1'},var(--blue)`}
               emoji={isAI ? '🤖' : null}
               fontSize={12}
             />
@@ -158,8 +169,8 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
       )}
 
       
-      <div className="message-bubble-container" style={{
-        maxWidth: '65%', display: 'flex',
+      <div className={`message-bubble-container${hasStatusReply ? ' status-reply-bubble-container' : ''}`} style={{
+        maxWidth: hasStatusReply ? undefined : '65%', display: 'flex',
         flexDirection: 'column',
         alignItems: isMe ? 'flex-end' : 'flex-start',
       }}>
@@ -213,6 +224,7 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
 
         
         <div className="message-bubble" style={{
+          width: hasStatusReply ? '100%' : undefined,
           padding: '11px 15px',
           borderRadius: isMe ? '18px 4px 18px 18px' : '4px 18px 18px 18px',
           fontSize: 14,
@@ -232,6 +244,74 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
           opacity: isDeleted ? 0.6 : message.isOptimistic ? 0.75 : 1,
           position: 'relative',
         }}>
+          {hasStatusReply && !isDeleted && (
+            <button
+              type="button"
+              aria-label="Open replied status"
+              onClick={() => navigate(`/app/status?statusId=${encodeURIComponent(statusReply.statusId)}`)}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'stretch',
+                gap: 3,
+                width: '100%',
+                padding: '8px 10px',
+                marginBottom: 9,
+                borderRadius: 8,
+                border: 'none',
+                borderLeft: '3px solid #13b8a6',
+                background: isMe ? '#f1f5f9' : 'rgba(255,255,255,.08)',
+                color: 'inherit',
+                font: 'inherit',
+                textAlign: 'left',
+                cursor: 'pointer',
+                transition: 'background .16s ease, transform .16s ease',
+              }}
+              onMouseEnter={event => {
+                event.currentTarget.style.background = isMe ? '#e8eef5' : 'rgba(255,255,255,.13)';
+              }}
+              onMouseLeave={event => {
+                event.currentTarget.style.background = isMe ? '#f1f5f9' : 'rgba(255,255,255,.08)';
+              }}
+            >
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                color: '#009e8e',
+                fontSize: 11,
+                fontWeight: 750,
+                lineHeight: 1.2,
+              }}>
+                <span style={{
+                  width: 14,
+                  height: 14,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 3,
+                  background: '#168cff',
+                  color: '#fff',
+                  flexShrink: 0,
+                }}>
+                  <ImageIcon size={10} strokeWidth={2.4} aria-hidden="true" />
+                </span>
+                Replied to your status
+              </div>
+              <div style={{
+                paddingLeft: 19,
+                color: isMe ? '#586579' : 'rgba(255,255,255,.72)',
+                fontSize: 11,
+                lineHeight: 1.35,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}>
+                Your status preview
+              </div>
+            </button>
+          )}
           {renderContent()}
 
           
@@ -290,7 +370,7 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
         }}>
           {time}
           {isMe && (
-            <span style={{ color: message.readBy?.length > 1 ? 'var(--blue)' : 'var(--text-dim)' }}>
+            <span style={{ color: isReadByOther ? 'var(--blue)' : 'var(--text-dim)' }}>
               ✓✓
             </span>
           )}

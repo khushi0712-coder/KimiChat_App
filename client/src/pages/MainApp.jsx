@@ -23,6 +23,7 @@ export default function MainApp() {
   const {
     addIncomingMessage,
     updateMessage,
+    markMessagesRead,
     setTyping,
     updateChatLastMsg,
     fetchChats,
@@ -195,6 +196,12 @@ export default function MainApp() {
       const id = chatId || message.chat?._id || message.chat;
       addIncomingMessage(message);
       updateChatLastMsg(id, message);
+      if (
+        String(useChatStore.getState().activeChat?._id) === String(id) &&
+        !isSameId(message.sender?._id || message.sender, user?._id)
+      ) {
+        s.emit('message:read', { chatId: id, userId: user?._id });
+      }
       if (!useChatStore.getState().chats.some(chat => String(chat._id) === String(id))) {
         fetchChats();
       }
@@ -202,6 +209,15 @@ export default function MainApp() {
 
     const handleMessageUpdated = ({ message }) => updateMessage(message);
     s.on('message:updated', handleMessageUpdated);
+    const handleMessageRead = ({ chatId, userId }) => markMessagesRead(chatId, userId);
+    s.on('message:read', handleMessageRead);
+
+    const handleStatusViewed = ({ viewer }) => {
+      if (viewer?._id) {
+        toast.success(`${viewer.name || 'Someone'} viewed your status`);
+      }
+    };
+    s.on('status:viewed', handleStatusViewed);
 
     s.on('message:typing', ({ chatId, userId, userName, isTyping }) => {
       setTyping(chatId, { userId, name: userName }, isTyping);
@@ -230,6 +246,8 @@ export default function MainApp() {
       s.off('call:ended');
       s.off('message:new');
       s.off('message:updated', handleMessageUpdated);
+      s.off('message:read', handleMessageRead);
+      s.off('status:viewed', handleStatusViewed);
       s.off('message:typing');
       s.off('global:invite');
       s.off('chat:member-left', handleMemberLeft);
@@ -240,6 +258,7 @@ export default function MainApp() {
     handleIncomingCall,
     addIncomingMessage,
     updateMessage,
+    markMessagesRead,
     setTyping,
     updateChatLastMsg,
     fetchChats,

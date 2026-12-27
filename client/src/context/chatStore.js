@@ -158,6 +158,24 @@ const useChatStore = create((set, get) => ({
     });
   },
 
+  markMessagesRead: (chatId, userId) => {
+    if (!chatId || !userId) return;
+    const readerId = String(userId?._id || userId);
+    set(state => {
+      const current = state.messages[chatId] || [];
+      let changed = false;
+      const updated = current.map(message => {
+        const readBy = message.readBy || [];
+        if (readBy.some(reader => String(reader?._id || reader) === readerId)) return message;
+        changed = true;
+        return { ...message, readBy: [...readBy, userId] };
+      });
+      return changed
+        ? { messages: { ...state.messages, [chatId]: updated } }
+        : {};
+    });
+  },
+
   setTyping: (chatId, user, isTyping) => {
     set(state => {
       const current = state.typing[chatId] || [];

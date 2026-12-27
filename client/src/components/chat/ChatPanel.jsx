@@ -619,7 +619,7 @@ export default function ChatPanel({ onStartCall }) {
     const cleared = JSON.parse(localStorage.getItem('kc_cleared_at') || '{}');
     cleared[activeChat._id] = new Date().toISOString();
     localStorage.setItem('kc_cleared_at', JSON.stringify(cleared));
-    toast.error('Chat history cleared');
+
     setShowOptions(false);
   };
 
@@ -646,10 +646,11 @@ export default function ChatPanel({ onStartCall }) {
       
       if (socket) {
         socket.emit('chat:join', activeChat._id);
+        socket.emit('message:read', { chatId: activeChat._id, userId: user?._id });
         return () => socket.emit('chat:leave', activeChat._id);
       }
     }
-  }, [activeChat?._id, fetchMessages, socket]);
+  }, [activeChat?._id, fetchMessages, socket, user?._id]);
 
   const activeMsgs = messages[activeChat?._id] || [];
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [activeMsgs.length]);
@@ -801,6 +802,7 @@ export default function ChatPanel({ onStartCall }) {
   };
 
   const typingUsers = (typing[activeChat?._id] ?? []).filter(t => t.userId !== user?._id);
+  const activeChatOtherUser = getOtherUser(activeChat);
   const canSend = !!(input.trim() || attachedMedia || attachedFile);
 
   return (
@@ -827,6 +829,22 @@ export default function ChatPanel({ onStartCall }) {
           }
           .message-bubble-container {
             max-width: 85% !important;
+          }
+        }
+        .status-reply-bubble-container {
+          width: 40% !important;
+          max-width: 40% !important;
+        }
+        @media (min-width: 601px) and (max-width: 1024px) {
+          .status-reply-bubble-container {
+            width: 50% !important;
+            max-width: 50% !important;
+          }
+        }
+        @media (max-width: 600px) {
+          .status-reply-bubble-container {
+            width: 60% !important;
+            max-width: 60% !important;
           }
         }
         @media (max-width: 500px) {
@@ -875,9 +893,16 @@ export default function ChatPanel({ onStartCall }) {
                 style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0, cursor: 'pointer' }}
                 onClick={() => setShowProfile(true)}
               >
-                <Avatar name={getChatName(activeChat)} src={activeChat.avatar} size={42}
-                  online={activeChat.isAI ? true : getOtherUser(activeChat)?.isOnline}
-                  gradient={activeChat.isAI ? 'var(--teal),var(--blue)' : null}
+                <Avatar
+                  name={getChatName(activeChat)}
+                  src={activeChat.isAI ? null : (activeChat.isGroup ? activeChat.avatar : activeChatOtherUser?.avatar)}
+                  size={42}
+                  online={activeChat.isAI ? true : activeChatOtherUser?.isOnline}
+                  gradient={activeChat.isAI
+                    ? 'var(--teal),var(--blue)'
+                    : activeChat.isGroup
+                      ? null
+                      : `${activeChatOtherUser?.avatarColor || '#00c9b1'},var(--blue)`}
                   emoji={activeChat.isAI ? '🤖' : null} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 16, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
