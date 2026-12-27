@@ -5,9 +5,28 @@ const Message = require('../models/Message');
 const Community = require('../models/Community');
 const { protect } = require('../middleware/auth');
 const { ensureCommunityChat } = require('../services/communityChatService');
+const ensureAiChat = require('../services/aiChatService');
+
+const sanitizePresenceForFriends = (chat, viewer) => {
+  if (!chat) return chat;
+  const friendIds = new Set((viewer.friends || []).map(id => id.toString()));
+  const sanitized = chat.toObject ? chat.toObject() : JSON.parse(JSON.stringify(chat));
+  if (Array.isArray(sanitized.participants)) {
+    sanitized.participants = sanitized.participants.map(participant => {
+      const participantId = participant?._id?.toString();
+      if (!participantId || !friendIds.has(participantId)) {
+        participant.isOnline = false;
+        participant.lastSeen = null;
+      }
+      return participant;
+    });
+  }
+  return sanitized;
+};
 
 router.get('/', protect, async (req, res) => {
   try {
+    await ensureAiChat(req.user._id);
     const communities = await Community.find({ members: req.user._id });
     await Promise.all(communities.map(ensureCommunityChat));
 
@@ -16,7 +35,8 @@ router.get('/', protect, async (req, res) => {
       .populate('lastMessage')
       .sort({ updatedAt: -1 });
 
-    res.json({ success: true, chats });
+    const safeChats = chats.map(chat => sanitizePresenceForFriends(chat, req.user));
+    res.json({ success: true, chats: safeChats });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -37,7 +57,7 @@ router.post('/direct', protect, async (req, res) => {
       chat = await chat.populate('participants', 'name username avatar avatarColor isOnline lastSeen');
     }
 
-    res.json({ success: true, chat });
+    res.json({ success: true, chat: sanitizePresenceForFriends(chat, req.user) });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -191,22 +211,8 @@ router.delete('/:chatId', protect, async (req, res) => {
 
 router.post('/ai', protect, async (req, res) => {
   try {
-    let chat = await Chat.findOne({
-      isAI: true,
-      participants: req.user._id,
-    }).populate('participants', 'name username avatar avatarColor');
-
-    if (!chat) {
-      chat = await Chat.create({
-        name: 'Kimi AI Assistant',
-        isAI: true,
-        participants: [req.user._id],
-        avatar: '🤖',
-        description: 'Your personal AI companion for help and conversation.',
-      });
-      chat = await chat.populate('participants', 'name username avatar avatarColor');
-    }
-
+    const chat = await ensureAiChat(req.user._id);
+    await chat.populate('participants', 'name username avatar avatarColor');
     res.json({ success: true, chat });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

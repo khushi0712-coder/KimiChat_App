@@ -23,6 +23,7 @@ export default function MainApp() {
   const {
     addIncomingMessage,
     updateMessage,
+    updateAIStream,
     markMessagesRead,
     setTyping,
     updateChatLastMsg,
@@ -31,6 +32,7 @@ export default function MainApp() {
     addCallLog,
     removeChat,
     updateChatParticipants,
+    updateChatPresence,
   } = useChatStore();
   const [activeCall, setActiveCall] = useState(null);
   const activeCallRef = useRef(null);
@@ -151,10 +153,18 @@ export default function MainApp() {
     if (s.connected) register();
     s.on('connect', register);
 
-    
-    s.on('socket:registered', ({ userId }) => {
+    const heartbeat = window.setInterval(() => {
+      if (s.connected && user?._id) {
+        s.emit('user:heartbeat', user._id);
+        s.emit('presence:sync');
+      }
+    }, 15000);
+
+    const handleSocketRegistered = ({ userId }) => {
       console.log('✅ [SOCKET] Handshake Successful:', userId);
-    });
+      s.emit('presence:sync');
+    };
+    s.on('socket:registered', handleSocketRegistered);
 
     
     s.on('call:incoming', (data) => {
@@ -223,6 +233,10 @@ export default function MainApp() {
       setTyping(chatId, { userId, name: userName }, isTyping);
     });
 
+    s.on('ai:chunk', ({ chatId, messageId, content }) => {
+      updateAIStream(chatId, messageId, content);
+    });
+
     s.on('global:invite', (inv) => addInvitation(inv));
 
     const handleMemberLeft = ({ chatId, userId, participants, admins }) => {
@@ -234,10 +248,19 @@ export default function MainApp() {
 
     s.on('chat:member-left', handleMemberLeft);
     s.on('chat:removed', handleChatRemoved);
+    const handleUserStatus = ({ userId, isOnline, lastSeen }) => {
+      const friendIds = (user?.friends || []).map(id =>
+        String(typeof id === 'object' ? id._id : id)
+      );
+      if (!friendIds.includes(String(userId))) return;
+      updateChatPresence(userId, isOnline, lastSeen);
+    };
+    s.on('user:status', handleUserStatus);
 
     return () => {
+      window.clearInterval(heartbeat);
       s.off('connect', register);
-      s.off('socket:registered');
+      s.off('socket:registered', handleSocketRegistered);
       s.off('call:incoming');
       s.off('call:incoming:broadcast');
       s.off('call:accepted');
@@ -249,15 +272,18 @@ export default function MainApp() {
       s.off('message:read', handleMessageRead);
       s.off('status:viewed', handleStatusViewed);
       s.off('message:typing');
+      s.off('ai:chunk');
       s.off('global:invite');
       s.off('chat:member-left', handleMemberLeft);
       s.off('chat:removed', handleChatRemoved);
+      s.off('user:status', handleUserStatus);
     };
   }, [
     user?._id,
     handleIncomingCall,
     addIncomingMessage,
     updateMessage,
+    updateAIStream,
     markMessagesRead,
     setTyping,
     updateChatLastMsg,
@@ -347,7 +373,7 @@ export default function MainApp() {
   const addPeople = () => {
     const inviteLink = `https://kimichat.app/join/${activeCall?.user?._id || 'call'}`;
     window.prompt('Copy and share this invite link:', inviteLink);
-    toast.success('Generated invite link');
+    
   };
 
   return (

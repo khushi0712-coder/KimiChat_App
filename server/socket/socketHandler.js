@@ -16,12 +16,24 @@ const AI_REPLIES = [
 module.exports = (io) => {
   const onlineUsers = new Map();
 
+  const emitStatusToFriends = async (userId, isOnline, lastSeen) => {
+    const user = await User.findById(userId).select('friends');
+    if (!user) return;
+
+    const payload = { userId: String(userId), isOnline, lastSeen };
+    for (const friendId of user.friends || []) {
+      io.to(`user:${friendId}`).emit('user:status', payload);
+    }
+  };
+
   io.on('connection', (socket) => {
     console.log(`🔌 Socket connected: ${socket.id}`);
 
     socket.on('user:online', async (rawUserId) => {
       const userId = String(rawUserId);
-      onlineUsers.set(userId, socket.id);
+      const sockets = onlineUsers.get(userId) || new Set();
+      sockets.add(socket.id);
+      onlineUsers.set(userId, sockets);
 
       socket.join(`user:${userId}`);
       socket.join(userId); 
@@ -31,9 +43,31 @@ module.exports = (io) => {
       socket.userId = userId; 
 
             await User.findByIdAndUpdate(userId, { isOnline: true, socketId: socket.id });
-      io.emit('user:status', { userId, isOnline: true });
+            await emitStatusToFriends(userId, true);
       socket.emit('socket:registered', { userId });
       console.log(`📡 [SOCKET] User ${userId} joined signaling rooms.`);
+    });
+
+    socket.on('user:heartbeat', async (rawUserId) => {
+      const userId = String(rawUserId);
+      if (socket.userId !== userId) return;
+      await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: new Date() });
+    });
+
+    socket.on('presence:sync', async () => {
+      if (!socket.userId) return;
+      const currentUser = await User.findById(socket.userId)
+        .select('friends')
+        .populate('friends', 'isOnline lastSeen');
+      if (!currentUser) return;
+
+      for (const friend of currentUser.friends || []) {
+        socket.emit('user:status', {
+          userId: String(friend._id),
+          isOnline: Boolean(friend.isOnline),
+          lastSeen: friend.lastSeen,
+        });
+      }
     });
 
     socket.on('chat:join', (chatId) => {
@@ -42,6 +76,34 @@ module.exports = (io) => {
 
     socket.on('chat:leave', (chatId) => {
       socket.leave(`chat:${chatId}`);
+    });
+
+    socket.on('message:typing', async ({ chatId, isTyping } = {}) => {
+      const senderId = socket.userId;
+      if (!senderId || !/^[a-f\d]{24}$/i.test(String(chatId || ''))) return;
+
+      try {
+        const chat = await Chat.findOne({ _id: chatId, participants: senderId })
+          .select('_id participants')
+          .lean();
+        if (!chat) return;
+
+        const sender = await User.findById(senderId).select('name').lean();
+        if (!sender) return;
+
+        const recipients = [
+          `chat:${chat._id}`,
+          ...chat.participants.map(participantId => `user:${participantId}`),
+        ];
+        socket.to(recipients).emit('message:typing', {
+          chatId: String(chat._id),
+          userId: senderId,
+          userName: sender.name,
+          isTyping: Boolean(isTyping),
+        });
+      } catch (error) {
+        console.error('Failed to relay chat typing status:', error);
+      }
     });
 
     socket.on('message:send', async (data) => {
@@ -208,19 +270,33 @@ module.exports = (io) => {
     });
 
     socket.on('status:new', (statusData) => {
-      socket.broadcast.emit('status:new', statusData);
+      const ownerId = String(statusData?.userId?._id || statusData?.userId || '');
+      if (!ownerId) return;
+      User.findById(ownerId).select('friends').then(owner => {
+        for (const friendId of owner?.friends || []) {
+          io.to(`user:${friendId}`).emit('status:new', statusData);
+        }
+      }).catch(err => console.error('Status broadcast failed:', err.message));
     });
 
     socket.on('disconnect', async () => {
       if (socket.userId) {
-        onlineUsers.delete(socket.userId);
-        await User.findByIdAndUpdate(socket.userId, {
-          isOnline: false,
-          lastSeen: new Date(),
-          socketId: '',
-        });
-        io.emit('user:status', { userId: socket.userId, isOnline: false, lastSeen: new Date() });
-        console.log(`❌ User offline: ${socket.userId}`);
+        const userId = socket.userId;
+        const sockets = onlineUsers.get(userId);
+        if (sockets) sockets.delete(socket.id);
+        setTimeout(async () => {
+          const remaining = onlineUsers.get(userId);
+          if (remaining?.size > 0) return;
+          onlineUsers.delete(userId);
+          const lastSeen = new Date();
+          await User.findByIdAndUpdate(userId, {
+            isOnline: false,
+            lastSeen,
+            socketId: '',
+          });
+          await emitStatusToFriends(userId, false, lastSeen);
+          console.log(`❌ User offline: ${userId}`);
+        }, 7000);
       }
     });
   });

@@ -5,6 +5,7 @@ import useAuthStore from '../../context/authStore';
 import api from '../../utils/api';
 import Avatar from '../ui/Avatar';
 import toast from 'react-hot-toast';
+import { getSocket, initSocket } from '../../utils/socket';
 
 
 const TABS = ['All', 'People', 'Groups', 'Communities'];
@@ -22,6 +23,23 @@ export default function SearchPanel() {
 
   const searchTimeoutRef = useRef(null);
   const abortControllerRef = useRef(null);
+
+  useEffect(() => {
+    const socket = getSocket() || initSocket(user?._id);
+    if (!socket) return undefined;
+
+    const handleCommunityDeleted = ({ communityId }) => {
+      setResults(previous => ({
+        ...previous,
+        communities: previous.communities.filter(
+          community => String(community._id) !== String(communityId)
+        ),
+      }));
+    };
+
+    socket.on('community:deleted', handleCommunityDeleted);
+    return () => socket.off('community:deleted', handleCommunityDeleted);
+  }, [user?._id]);
 
   const performSearch = useCallback(async (searchQuery) => {
     if (!searchQuery?.trim()) {
@@ -75,7 +93,6 @@ export default function SearchPanel() {
   const sendRequest = async (userId, userName) => {
     try {
       await api.post(`/friends/request/${userId}`);
-      toast.success(`Friend request sent to ${userName}!`);
     } catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
   };
 
@@ -102,7 +119,6 @@ export default function SearchPanel() {
       
       fetchChats();
       
-      toast.success(`Joined ${name}! ✨`);
     } catch (e) { 
       toast.error(e.response?.data?.message || 'Failed to join'); 
     }
@@ -193,7 +209,7 @@ export default function SearchPanel() {
 function DiscoveryUserCard({ user, onAdd, onMsg }) {
   return (
     <div style={{ background: 'var(--bg-card)', borderRadius: 18, padding: 16, border: '1px solid var(--border2)', textAlign: 'center' }}>
-      <Avatar name={user.name} src={user.avatar} size={50} online={user.isOnline} style={{ margin: '0 auto 10px' }} />
+      <Avatar name={user.name} src={user.avatar} size={50} style={{ margin: '0 auto 10px' }} />
       <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.name}</div>
       <div style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 12 }}>@{user.username}</div>
       <div style={{ display: 'flex', gap: 6 }}>
@@ -207,7 +223,7 @@ function DiscoveryUserCard({ user, onAdd, onMsg }) {
 function SearchUserCard({ user, onMessage, onAddFriend }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', background: 'var(--bg-card2)', borderRadius: 16, marginBottom: 10, border: '1px solid var(--border2)' }}>
-      <Avatar name={user.name} src={user.avatar} size={46} online={user.isOnline} />
+      <Avatar name={user.name} src={user.avatar} size={46} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <h3 style={{ fontWeight: 600, fontSize: 15, margin: 0, color: 'var(--text)' }}>{user.name}</h3>
         <p style={{ fontSize: 12, color: 'var(--text-dim)', margin: 0 }}>@{user.username}</p>

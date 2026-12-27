@@ -50,7 +50,7 @@ function InviteModal({ room, onClose, socket, sender }) {
 
   const copyLink = () => {
     navigator.clipboard.writeText(inviteLink);
-    toast.success('Invite link copied to clipboard!');
+    
   };
 
   const searchUsers = async (val) => {
@@ -74,7 +74,7 @@ function InviteModal({ room, onClose, socket, sender }) {
           roomEmoji: room.emoji,
           senderName: sender.name
         });
-        toast.success(`Invitation sent to ${name}!`);
+       
       }
     } catch {
       toast.error('Failed to send invite');
@@ -246,7 +246,7 @@ function MembersModal({ room, onClose }) {
                          e.stopPropagation();
                          try {
                            await api.post(`/friends/request/${m._id}`);
-                           toast.success(`Request sent to ${m.name}`);
+                          
                          } catch (err) {
                            toast.error(err.response?.data?.message || 'Failed to connect');
                          }
@@ -402,7 +402,7 @@ function CreateRoomModal({ onClose, onCreate }) {
         isNSFW 
       });
       if (res.data.success) {
-        toast.success(`Room "${name}" is now live!`);
+        
         onCreate(res.data.room);
         onClose();
       }
@@ -576,7 +576,7 @@ export default function GlobalChat() {
         reader.onload = () => {
           const audioMsg = JSON.stringify({ type: 'audio', url: reader.result });
           sendMsg(audioMsg);
-          toast.success('Voice message sent!');
+         
         };
         reader.readAsDataURL(blob);
         stream.getTracks().forEach(t => t.stop());
@@ -605,7 +605,7 @@ export default function GlobalChat() {
     const reader = new FileReader();
     reader.onload = () => {
       sendMsg(reader.result); 
-      toast.success(`${file.type.startsWith('image/') ? 'Photo' : 'File'} sent!`);
+      
     };
     reader.readAsDataURL(file);
   };
@@ -741,7 +741,7 @@ export default function GlobalChat() {
     const next = isCurrentlyPinned ? pinnedRooms.filter(id => id !== roomId) : [...pinnedRooms, roomId];
     setPinnedRooms(next);
     localStorage.setItem('pinned_rooms', JSON.stringify(next));
-    toast.success(isCurrentlyPinned ? 'Room unpinned' : 'Room pinned');
+   
   };
 
   const toggleMute = (roomId) => {
@@ -749,7 +749,7 @@ export default function GlobalChat() {
     const next = isCurrentlyMuted ? mutedRooms.filter(id => id !== roomId) : [...mutedRooms, roomId];
     setMutedRooms(next);
     localStorage.setItem('muted_rooms', JSON.stringify(next));
-    toast.success(isCurrentlyMuted ? 'Notifications unmuted' : 'Notifications muted');
+   
   };
 
   const clearChat = () => {
@@ -800,7 +800,7 @@ export default function GlobalChat() {
     try {
       const res = await api.delete(`/global/rooms/${activeRoom.id}`);
       if (res.data.success) {
-        toast.success('Room deleted successfully');
+       
         const remaining = rooms.filter(r => r.id !== activeRoom.id);
         setRooms(remaining);
         setActiveRoom(remaining[0] || null);
@@ -993,7 +993,7 @@ export default function GlobalChat() {
                   return [joinedRoom, ...prev];
                 });
                 switchRoom(joinedRoom);
-                toast.success(`Joined ${inv.roomName}!`);
+                
               }
             } catch (err) {
               toast.error('Failed to join room');

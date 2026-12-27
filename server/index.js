@@ -212,6 +212,11 @@ const connectDB = async () => {
 
     console.log('✅ MongoDB Connected');
     console.log(`📊 Database: ${mongoose.connection.name}`);
+    const User = require('./models/User');
+    await User.updateMany(
+      { isOnline: true },
+      { $set: { isOnline: false } }
+    );
   } catch (err) {
     console.error('❌ MongoDB Connection Error:', err.message);
     console.log('⏳ Retrying in 5 seconds...');

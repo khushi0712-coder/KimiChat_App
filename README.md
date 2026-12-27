@@ -44,7 +44,11 @@ JWT_SECRET=your_super_secret_key_here
 JWT_EXPIRE=30d
 CLIENT_URL=http://localhost:5173
 NODE_ENV=development
+GROQ_API_KEY=your_groq_api_key
+GROQ_MODEL=openai/gpt-oss-120b
 ```
+
+Kimi AI uses the Groq API. Set `GROQ_API_KEY` in the server environment (and in your production server's environment variables) to enable replies. The key must never be placed in the client environment.
 
 Create `client/.env`:
 ```env

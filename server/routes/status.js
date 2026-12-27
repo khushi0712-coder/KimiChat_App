@@ -27,6 +27,7 @@ statusRouter.get('/', protect, async (req, res) => {
     await Status.deleteMany({ createdAt: { $lt: expiryCutoff } });
 
     const statuses = await Status.find({
+      userId: { $in: friendIds },
       createdAt: { $gte: expiryCutoff },
     })
       .populate('userId', 'name username avatar avatarColor')
@@ -89,7 +90,12 @@ statusRouter.post('/', protect, upload.fields([
 
     await status.populate('userId', 'name username avatar avatarColor');
     const io = req.app.get('io');
-    if (io) io.emit('status:new', status);
+    if (io) {
+      const owner = await User.findById(req.user._id).select('friends');
+      for (const friendId of owner?.friends || []) {
+        io.to(`user:${friendId}`).emit('status:new', status);
+      }
+    }
 
     res.status(201).json({ success: true, status });
   } catch (err) {

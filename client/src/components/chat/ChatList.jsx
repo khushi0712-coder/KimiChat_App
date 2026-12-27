@@ -298,7 +298,6 @@ function NewGroupModal({ onClose }) {
         name: name.trim(),
         participants: members.map(m => m._id),
       });
-      toast.success('Group created!');
       fetchChats();
       onClose();
     } catch (e) {
@@ -428,7 +427,6 @@ function JoinGroupModal({ onClose }) {
     if (!code.trim()) return;
     setLoading(true);
     try {
-      toast.success('Joined group!');
       onClose();
     } catch {
       toast.error('Invalid invite code');
@@ -620,7 +618,7 @@ const cancelBtnStyle = {
 export default function ChatList({ className }) {
   const { user } = useAuthStore();
   const navigate = useNavigate();
-  const { chats, activeChat, setActiveChat, fetchMessages, unread, removeChat } = useChatStore();
+  const { chats, activeChat, setActiveChat, fetchMessages, unread, typing, removeChat, loading } = useChatStore();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
@@ -720,7 +718,6 @@ export default function ChatList({ className }) {
     const next = pinnedChats.includes(chatId) ? pinnedChats.filter(id => id !== chatId) : [...pinnedChats, chatId];
     setPinnedChats(next);
     localStorage.setItem('kc_pinned_chats', JSON.stringify(next));
-    toast.success(pinnedChats.includes(chatId) ? 'Chat unpinned' : 'Chat pinned');
     setItemMenuId(null);
   };
 
@@ -728,7 +725,6 @@ export default function ChatList({ className }) {
     const next = mutedChats.includes(chatId) ? mutedChats.filter(id => id !== chatId) : [...mutedChats, chatId];
     setMutedChats(next);
     localStorage.setItem('kc_muted_chats', JSON.stringify(next));
-    toast.success(mutedChats.includes(chatId) ? 'Notifications unmuted' : 'Notifications muted');
     setItemMenuId(null);
   };
 
@@ -741,7 +737,6 @@ export default function ChatList({ className }) {
     clearedAt[chatId] = deletedAt;
     localStorage.setItem('kc_cleared_at', JSON.stringify(clearedAt));
     removeChat(chatId);
-    toast.success('Chat and messages removed from your side');
     setItemMenuId(null);
   };
 
@@ -935,7 +930,14 @@ export default function ChatList({ className }) {
 
         
         <div style={{ flex: 1, overflowY: 'auto', padding: '0 8px 8px' }}>
-          {filtered.length === 0 && (
+          {filtered.length === 0 && loading && (
+            <div role="status" style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-dim)' }}>
+              <div style={{ fontSize: 14, fontFamily: 'var(--font-display)', fontWeight: 600, color: 'var(--text)' }}>
+                Loading conversations…
+              </div>
+            </div>
+          )}
+          {filtered.length === 0 && !loading && (
             <div style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-dim)' }}>
               <div style={{ fontSize: 36, marginBottom: 10 }}>💬</div>
               <div style={{ fontSize: 14, fontFamily: 'var(--font-display)', fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>
@@ -957,6 +959,9 @@ export default function ChatList({ className }) {
               && new Date(storedLastMsg.createdAt) <= new Date(clearedAt));
             const lastMsg = lastMsgWasCleared ? null : storedLastMsg;
             const count = unread[chat._id] || 0;
+            const isTyping = (typing[chat._id] || []).some(
+              typingUser => String(typingUser.userId) !== String(user?._id)
+            );
             const isActive = activeChat?._id === chat._id;
 
             return (
@@ -979,7 +984,13 @@ export default function ChatList({ className }) {
                     name={name}
                     src={chat.isAI ? null : (chat.isGroup ? chat.avatar : other?.avatar)}
                     size={46}
-                    online={chat.isAI ? true : (chat.isGroup ? false : other?.isOnline)}
+                    online={chat.isAI
+                      ? true
+                      : chat.isGroup
+                        ? undefined
+                        : (user?.friends || []).some(id =>
+                          String(typeof id === 'object' ? id._id : id) === String(other?._id)
+                        ) ? Boolean(other?.isOnline) : undefined}
                     gradient={chat.isAI
                       ? 'var(--teal),var(--blue)'
                       : chat.isGroup
@@ -1042,14 +1053,19 @@ export default function ChatList({ className }) {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{
-                      fontSize: 12, color: count > 0 ? 'var(--text)' : 'var(--text-dim)',
+                      fontSize: 12,
+                      color: isTyping ? 'var(--teal)' : count > 0 ? 'var(--text)' : 'var(--text-dim)',
                       whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                      fontWeight: count > 0 ? 500 : 400,
+                      fontWeight: isTyping || count > 0 ? 500 : 400,
+                      fontStyle: isTyping ? 'italic' : 'normal',
                     }}>
-                      {lastMsgWasCleared
+                      {isTyping
+                        ? chat.isAI ? 'Kimi AI is typing…' : 'Typing…'
+                        : lastMsgWasCleared
                         ? ''
                         : lastMsg
-                        ? lastMsg.type === 'image' ? '📸 Photo'
+                        ? chat.isAI && lastMsg.isAI && !lastMsg.content ? 'Kimi AI is replying…'
+                        : lastMsg.type === 'image' ? '📸 Photo'
                           : lastMsg.type === 'audio' ? '🎵 Audio'
                             : lastMsg.content
                         : ''}

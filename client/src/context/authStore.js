@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import api from '../utils/api';
 import { initSocket, disconnectSocket } from '../utils/socket';
+import useChatStore from './chatStore';
 
 let initializationPromise = null;
 
@@ -98,6 +99,12 @@ const useAuthStore = create((set, get) => ({
       const res = await api.post('/auth/verify-otp', { phone, otp });
       const { token, user } = res.data;
       get().setSession(token, user);
+      try {
+        await useChatStore.getState().ensureAiChat();
+      } catch (error) {
+        console.error('Failed to ensure AI chat after OTP login:', error);
+      }
+      await useChatStore.getState().fetchChats();
       return { success: true };
     } catch (err) {
       const msg = err.response?.data?.message || 'OTP verification failed';

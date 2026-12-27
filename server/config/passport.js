@@ -3,7 +3,7 @@ const { Strategy: GoogleStrategy } = require('passport-google-oauth20');
 const { Strategy: GitHubStrategy } = require('passport-github2');
 const { Strategy: DiscordStrategy } = require('passport-discord');
 const User = require('../models/User');
-const Chat = require('../models/Chat');
+const ensureAiChat = require('../services/aiChatService');
 
 
 async function findOrCreateUser({ provider, providerId, name, email, avatar }) {
@@ -79,18 +79,7 @@ async function findOrCreateUser({ provider, providerId, name, email, avatar }) {
     console.log(`✅ New user created: ${user.email} (${user.username})`);
 
 
-    try {
-      await Chat.create({
-        name: 'Kimi AI',
-        isAI: true,
-        participants: [user._id],
-        description: 'Your personal AI assistant',
-      });
-      console.log(`✅ Kimi AI chat created for user: ${user._id}`);
-    } catch (chatErr) {
-      console.error(`⚠️  Failed to create Kimi AI chat: ${chatErr.message}`);
-
-    }
+    await ensureAiChat(user._id);
 
     return user;
   } catch (err) {

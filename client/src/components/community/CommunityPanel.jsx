@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import useAuthStore from '../../context/authStore';
 import useChatStore from '../../context/chatStore';
 import { getSocket, initSocket } from '../../utils/socket';
+import { Building2, Check, LoaderCircle, Trash2 } from 'lucide-react';
 import styles from './CommunityPanel.module.css';
 import { getCachedPageData, setCachedPageData } from '../../utils/pageDataCache';
 
@@ -44,6 +45,8 @@ export default function CommunityPanel() {
   const [form, setForm] = useState({ name: '', description: '', emoji: '🏘️', category: 'Technology', privacy: 'public' });
   const [joiningCommunity, setJoiningCommunity] = useState(false);
   const [joinCelebration, setJoinCelebration] = useState(null);
+  const [deleteCelebration, setDeleteCelebration] = useState(null);
+  const [deletingCommunity, setDeletingCommunity] = useState(false);
   
   const fileRef = useRef(null);
   const communitiesRequestRef = useRef(0);
@@ -61,6 +64,12 @@ export default function CommunityPanel() {
     const timer = setTimeout(() => setJoinCelebration(null), 2200);
     return () => clearTimeout(timer);
   }, [joinCelebration]);
+
+  useEffect(() => {
+    if (!deleteCelebration) return undefined;
+    const timer = setTimeout(() => setDeleteCelebration(null), 2600);
+    return () => clearTimeout(timer);
+  }, [deleteCelebration]);
 
   useEffect(() => {
     const socket = getSocket() || initSocket(user?._id);
@@ -90,9 +99,31 @@ export default function CommunityPanel() {
       );
     };
 
+    const handleCommunityDeleted = ({ communityId }) => {
+      const deletedId = String(communityId);
+      setCommunities(previous => previous.filter(item => String(item._id) !== deletedId));
+      if (String(selected?._id) === deletedId) {
+        setSelected(null);
+        setFullDetail(null);
+        setActiveRoom(null);
+      }
+      if (user) {
+        setUser({
+          ...user,
+          communities: (user.communities || []).filter(id =>
+            String(id?._id || id) !== deletedId
+          ),
+        });
+      }
+    };
+
     socket.on('community:members-updated', handleMembersUpdated);
-    return () => socket.off('community:members-updated', handleMembersUpdated);
-  }, [user?._id]);
+    socket.on('community:deleted', handleCommunityDeleted);
+    return () => {
+      socket.off('community:members-updated', handleMembersUpdated);
+      socket.off('community:deleted', handleCommunityDeleted);
+    };
+  }, [user, setUser, selected?._id]);
 
   useEffect(() => {
     if (selected?._id) {
@@ -191,6 +222,34 @@ export default function CommunityPanel() {
     }
   };
 
+  const deleteCommunity = async (id, name) => {
+    if (deletingCommunity) return false;
+    setDeletingCommunity(true);
+    try {
+      await api.delete(`/community/${id}`);
+      setCommunities(previous => previous.filter(item => String(item._id) !== String(id)));
+      setSelected(null);
+      setFullDetail(null);
+      setActiveRoom(null);
+      if (user) {
+        setUser({
+          ...user,
+          communities: (user.communities || []).filter(communityId =>
+            String(communityId?._id || communityId) !== String(id)
+          ),
+        });
+      }
+      setDeleteCelebration(name);
+      fetchChats({ forceFresh: true });
+      return true;
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete community');
+      return false;
+    } finally {
+      setDeletingCommunity(false);
+    }
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -219,7 +278,7 @@ export default function CommunityPanel() {
         });
       }
 
-      toast.success('Community created! 🚀');
+      
       setShowCreate(false);
       setForm({ name: '', description: '', emoji: '🏘️', category: 'Technology', privacy: 'public' });
       setAvatarFile(null);
@@ -233,7 +292,7 @@ export default function CommunityPanel() {
     if (!selected || !confirm('Kick this member?')) return;
     try {
       await api.post(`/community/${selected._id}/kick/${userId}`);
-      toast.success('Member removed');
+     
       fetchFullDetail(selected._id);
     } catch (e) { toast.error('Failed to remove member'); }
   };
@@ -244,7 +303,7 @@ export default function CommunityPanel() {
      try {
        
        await api.post(`/community/${selected._id}/add-member`, { username });
-       toast.success(`${username} added!`);
+       
        fetchFullDetail(selected._id);
      } catch (e) { toast.error(e.response?.data?.message || 'Failed to add user'); }
   }
@@ -254,7 +313,7 @@ export default function CommunityPanel() {
     if (!name || !selected) return;
     try {
       await api.post(`/community/${selected._id}/rooms`, { name });
-      toast.success('Room created!');
+      
       fetchFullDetail(selected._id);
     } catch (e) { toast.error('Failed to create room'); }
   };
@@ -263,7 +322,7 @@ export default function CommunityPanel() {
     if (!selected || !confirm('Delete this room?')) return;
     try {
       await api.delete(`/community/${selected._id}/rooms/${roomId}`);
-      toast.success('Room removed');
+      
       fetchFullDetail(selected._id);
     } catch (e) { toast.error('Failed to remove room'); }
   };
@@ -399,7 +458,9 @@ export default function CommunityPanel() {
             onBack={() => setSelected(null)}
             onJoin={() => joinCommunity(selected._id, selected.name)}
             onLeave={() => leaveCommunity(selected._id, selected.name)}
+            onDelete={() => deleteCommunity(selected._id, selected.name)}
             joiningCommunity={joiningCommunity}
+            deletingCommunity={deletingCommunity}
             gradient={GRADIENT_MAP[selected.category] || GRADIENT_MAP.Other}
             activeTab={activeTab}
             setActiveTab={setActiveTab}
@@ -513,9 +574,17 @@ export default function CommunityPanel() {
       )}
 
       {joinCelebration && (
-        <JoinCelebration
+        <CommunityActionCelebration
           communityName={joinCelebration}
+          action="joined"
           onClose={() => setJoinCelebration(null)}
+        />
+      )}
+      {deleteCelebration && (
+        <CommunityActionCelebration
+          communityName={deleteCelebration}
+          action="deleted"
+          onClose={() => setDeleteCelebration(null)}
         />
       )}
 
@@ -523,8 +592,9 @@ export default function CommunityPanel() {
   );
 }
 
-function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
+function CommunityDetail({ community, onBack, onJoin, onLeave, onDelete, joiningCommunity, deletingCommunity, gradient, activeTab, setActiveTab, currentUser, onKick, onAddMember, onCreateRoom, onDeleteRoom, activeRoom, onOpenRoom }) {
   const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
   const [leavingCommunity, setLeavingCommunity] = useState(false);
 
   useEffect(() => {
@@ -544,6 +614,12 @@ function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity,
     const success = await onLeave();
     setLeavingCommunity(false);
     if (success) setShowLeaveConfirmation(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (deletingCommunity) return;
+    const deleted = await onDelete();
+    if (deleted) setShowDeleteConfirmation(false);
   };
 
   const currentUserId = currentUser?._id ? String(currentUser._id) : '';
@@ -588,9 +664,35 @@ function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity,
         </div>
         
         <div className={styles.bannerActions}>
-           <button className={styles.joinButton} onClick={canLeave ? () => setShowLeaveConfirmation(true) : isMember ? undefined : onJoin} disabled={(isCreator && isMember) || joiningCommunity} style={{ padding: '12px 28px', background: canLeave ? 'rgba(255,68,68,.15)' : '#fff', border: canLeave ? '1px solid rgba(255,68,68,.5)' : 'none', borderRadius: 12, color: canLeave ? '#ff6b6b' : '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: (isCreator && isMember) || joiningCommunity ? 'default' : 'pointer', transition: 'all .2s', opacity: (isCreator && isMember) || joiningCommunity ? 0.7 : 1 }} onMouseEnter={e => { if (!((isCreator && isMember) || joiningCommunity)) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
-             {isCreator && isMember ? 'Community Owner' : joiningCommunity ? 'Joining…' : canLeave ? 'Leave Community' : 'Join Community'}
-           </button>
+          {isCreator ? (
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirmation(true)}
+              disabled={deletingCommunity}
+              style={{
+                padding: '12px 22px',
+                border: '1px solid rgba(255,110,110,.72)',
+                borderRadius: 12,
+                background: 'linear-gradient(135deg,rgba(255,74,89,.96),rgba(207,45,65,.96))',
+                color: '#fff',
+                fontFamily: 'var(--font-display)',
+                fontSize: 14,
+                fontWeight: 800,
+                cursor: deletingCommunity ? 'wait' : 'pointer',
+                boxShadow: '0 8px 24px rgba(200,40,65,.34)',
+                transition: 'transform .2s, box-shadow .2s',
+                opacity: deletingCommunity ? .72 : 1,
+              }}
+              onMouseEnter={event => { if (!deletingCommunity) event.currentTarget.style.transform = 'translateY(-2px)'; }}
+              onMouseLeave={event => { event.currentTarget.style.transform = 'translateY(0)'; }}
+            >
+              {deletingCommunity ? 'Deleting…' : 'Delete Community'}
+            </button>
+          ) : (
+            <button className={styles.joinButton} onClick={canLeave ? () => setShowLeaveConfirmation(true) : isMember ? undefined : onJoin} disabled={joiningCommunity} style={{ padding: '12px 28px', background: canLeave ? 'rgba(255,68,68,.15)' : '#fff', border: canLeave ? '1px solid rgba(255,68,68,.5)' : 'none', borderRadius: 12, color: canLeave ? '#ff6b6b' : '#000', fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 800, cursor: joiningCommunity ? 'default' : 'pointer', transition: 'all .2s', opacity: joiningCommunity ? 0.7 : 1 }} onMouseEnter={e => { if (!joiningCommunity) e.currentTarget.style.transform = 'scale(1.05)'; }} onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}>
+              {joiningCommunity ? 'Joining…' : canLeave ? 'Leave Community' : 'Join Community'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -668,7 +770,7 @@ function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity,
                  <div style={{ height: 1.5, background: 'var(--border2)', margin: '24px 0' }} />
                  <div>
                    <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 16, textAlign: 'center' }}>Invite your friends!</div>
-                   <button onClick={() => { navigator.clipboard.writeText(window.location.href); toast.success('Link copied!'); }} style={{ width: '100%', padding: '12px', borderRadius: 12, border: '1.5px solid var(--border2)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 13, cursor: 'pointer', transition: 'all .2s' }} onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,.04)'} onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>Copy Invite Link</button>
+                   <button onClick={() => { navigator.clipboard.writeText(window.location.href);}} style={{ width: '100%', padding: '12px', borderRadius: 12, border: '1.5px solid var(--border2)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 13, cursor: 'pointer', transition: 'all .2s' }} onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,.04)'} onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>Copy Invite Link</button>
                  </div>
                </div>
             </div>
@@ -756,7 +858,7 @@ function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity,
 
                   return (
                     <div key={i} style={{ padding: 16, background: isMe ? 'rgba(0,201,177,.05)' : 'var(--bg-card2)', border: isMe ? '1px solid var(--teal)' : '1px solid var(--border2)', borderRadius: 16, display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <Avatar name={m.name} src={m.avatar} size={40} online={m.isOnline} />
+                      <Avatar name={m.name} src={m.avatar} size={40} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 600, fontSize: 14, color: isMe ? 'var(--teal)' : 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                            {m.name || 'Anonymous'} {isMe && '(You)'}
@@ -803,16 +905,72 @@ function CommunityDetail({ community, onBack, onJoin, onLeave, joiningCommunity,
           onConfirm={handleConfirmLeave}
         />
       )}
+      {showDeleteConfirmation && (
+        <DeleteCommunityConfirmation
+          communityName={community.name}
+          deleting={deletingCommunity}
+          onCancel={() => setShowDeleteConfirmation(false)}
+          onConfirm={handleConfirmDelete}
+        />
+      )}
     </div>
   );
 }
 
-function JoinCelebration({ communityName, onClose }) {
+function DeleteCommunityConfirmation({ communityName, deleting, onCancel, onConfirm }) {
+  useEffect(() => {
+    const handleKeyDown = event => {
+      if (event.key === 'Escape' && !deleting) onCancel();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [deleting, onCancel]);
+
+  return (
+    <div
+      role="presentation"
+      onClick={() => !deleting && onCancel()}
+      className={styles.deleteOverlay}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-community-title"
+        aria-describedby="delete-community-description"
+        onClick={event => event.stopPropagation()}
+        className={styles.deleteDialog}
+      >
+        <div className={styles.deleteHeading}>
+          <span className={styles.deleteIcon}><Trash2 size={18} /></span>
+          <h2 id="delete-community-title" className={styles.deleteTitle}>Delete community?</h2>
+        </div>
+        <p id="delete-community-description" className={styles.deleteDescription}>
+          <strong title={communityName}>{communityName}</strong> and all its messages will be permanently deleted.
+        </p>
+        <div className={styles.deleteActions}>
+          <button type="button" disabled={deleting} onClick={onCancel} className={styles.deleteCancel}>Cancel</button>
+          <button type="button" disabled={deleting} onClick={onConfirm} className={styles.deleteConfirm}>
+            {deleting && <LoaderCircle className={styles.deleteSpinner} size={15} />}
+            {deleting ? 'Deleting…' : 'Delete'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CommunityActionCelebration({ communityName, action, onClose }) {
+  const deleted = action === 'deleted';
+  if (deleted) {
+    return <CommunityDeletedCelebration communityName={communityName} onClose={onClose} />;
+  }
+  const ariaLabel = deleted ? `Deleted ${communityName}` : `Joined ${communityName}`;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Joined ${communityName}`}
+      aria-label={ariaLabel}
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -857,8 +1015,8 @@ function JoinCelebration({ communityName, onClose }) {
           overflow: 'hidden',
           textAlign: 'center',
           background: 'var(--bg-card)',
-          border: '1px solid rgba(0,201,177,.32)',
-          boxShadow: '0 32px 90px rgba(0,0,0,.68), 0 0 42px rgba(0,201,177,.16)',
+          border: `1px solid ${deleted ? 'rgba(255,100,120,.38)' : 'rgba(0,201,177,.32)'}`,
+          boxShadow: `0 32px 90px rgba(0,0,0,.68), 0 0 42px ${deleted ? 'rgba(255,65,85,.16)' : 'rgba(0,201,177,.16)'}`,
           animation: 'joinCardIn .55s cubic-bezier(.34,1.56,.64,1)',
         }}
       >
@@ -872,7 +1030,9 @@ function JoinCelebration({ communityName, onClose }) {
               width: index % 3 === 0 ? 8 : 6,
               height: index % 3 === 0 ? 14 : 8,
               borderRadius: index % 2 ? '50%' : 2,
-              background: ['var(--teal)', 'var(--blue)', '#ffd166', '#ff6b6b'][index % 4],
+              background: deleted
+                ? ['#ff6478', '#ff9a62', '#ffd166', '#d9465e'][index % 4]
+                : ['var(--teal)', 'var(--blue)', '#ffd166', '#ff6b6b'][index % 4],
               animation: `joinConfetti 1.55s ${index * .045}s ease-in forwards`,
             }}
           />
@@ -882,7 +1042,7 @@ function JoinCelebration({ communityName, onClose }) {
             position: 'absolute',
             inset: 0,
             borderRadius: '50%',
-            border: '2px solid rgba(0,201,177,.55)',
+            border: `2px solid ${deleted ? 'rgba(255,100,120,.55)' : 'rgba(0,201,177,.55)'}`,
             animation: 'joinRing 1.25s ease-out infinite',
           }} />
           <div style={{
@@ -893,21 +1053,51 @@ function JoinCelebration({ communityName, onClose }) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: 'linear-gradient(135deg,var(--teal),var(--blue))',
+            background: deleted
+              ? 'linear-gradient(135deg,#ff6478,#c92f50)'
+              : 'linear-gradient(135deg,var(--teal),var(--blue))',
             color: '#fff',
             fontSize: 40,
             fontWeight: 900,
-            boxShadow: '0 14px 36px rgba(0,201,177,.35)',
+            boxShadow: deleted ? '0 14px 36px rgba(220,48,78,.35)' : '0 14px 36px rgba(0,201,177,.35)',
             animation: 'joinCheckPop .55s .12s cubic-bezier(.34,1.56,.64,1) both',
           }}>
-            ✓
+            {deleted ? '🗑' : '✓'}
           </div>
         </div>
         <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 900 }}>
-          Welcome to {communityName}!
+          {deleted ? `${communityName} deleted` : `Welcome to ${communityName}!`}
         </h2>
         <p style={{ margin: '10px 0 0', color: 'var(--text-dim)', fontSize: 14, lineHeight: 1.6 }}>
-          You joined the community. Its group chat is now available in Messages.
+          {deleted
+            ? 'The community, its rooms, chats, and messages have been removed for everyone.'
+            : 'You joined the community. Its group chat is now available in Messages.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function CommunityDeletedCelebration({ communityName, onClose }) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Deleted ${communityName}`}
+      onClick={onClose}
+      className={styles.deletedOverlay}
+    >
+      <div onClick={event => event.stopPropagation()} className={styles.deletedCard}>
+        <div className={styles.deletedVisual} aria-hidden="true">
+          <span className={`${styles.deletedParticle} ${styles.deletedParticleOne}`} />
+          <span className={`${styles.deletedParticle} ${styles.deletedParticleTwo}`} />
+          <span className={`${styles.deletedParticle} ${styles.deletedParticleThree}`} />
+          <Building2 className={styles.deletedCommunityIcon} size={34} strokeWidth={1.7} />
+          <span className={styles.deletedCheck}><Check size={14} strokeWidth={3} /></span>
+        </div>
+        <h2 className={styles.deletedTitle}>Community deleted</h2>
+        <p className={styles.deletedMessage}>
+          <strong>{communityName}</strong> has been removed for everyone.
         </p>
       </div>
     </div>

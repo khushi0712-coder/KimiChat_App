@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const Community = require('../models/Community');
 const Chat = require('../models/Chat');
+const Message = require('../models/Message');
+const User = require('../models/User');
 const { protect } = require('../middleware/auth');
 const upload = require('../config/multer');
 const { ensureCommunityChat } = require('../services/communityChatService');
@@ -210,6 +212,64 @@ router.delete('/:id/leave', protect, async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/:id', protect, async (req, res) => {
+  try {
+    const community = await Community.findById(req.params.id);
+    if (!community) {
+      return res.status(404).json({ success: false, message: 'Community not found' });
+    }
+    if (String(community.creator) !== String(req.user._id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the community owner can permanently delete it',
+      });
+    }
+
+    const communityId = community._id.toString();
+    const chatIds = [...new Set(
+      [community.chat, ...(community.rooms || [])]
+        .filter(Boolean)
+        .map(chatId => chatId.toString())
+    )];
+    const chats = chatIds.length
+      ? await Chat.find({ _id: { $in: chatIds } }).select('participants')
+      : [];
+    const affectedUserIds = [...new Set([
+      ...(community.members || []).map(id => id.toString()),
+      ...chats.flatMap(chat => (chat.participants || []).map(id => id.toString())),
+    ])];
+
+    if (chatIds.length) {
+      await Message.deleteMany({ chat: { $in: chatIds } });
+      await Chat.deleteMany({ _id: { $in: chatIds } });
+    }
+    await User.updateMany(
+      { communities: community._id },
+      { $pull: { communities: community._id } }
+    );
+    await Community.deleteOne({ _id: community._id });
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('community:deleted', { communityId, name: community.name });
+      for (const userId of affectedUserIds) {
+        for (const chatId of chatIds) {
+          io.to(`user:${userId}`).emit('chat:removed', {
+            chatId,
+            reason: 'community_deleted',
+            communityId,
+          });
+        }
+      }
+    }
+
+    res.json({ success: true, message: 'Community permanently deleted' });
+  } catch (err) {
+    console.error('Failed to permanently delete community:', err);
+    res.status(500).json({ success: false, message: 'Failed to delete community' });
   }
 });
 

@@ -59,6 +59,8 @@ export default function Auth() {
   const [form,      setForm]      = useState({ name:'', email:'', password:'', username:'', phone:'' });
   const [otp,       setOtp]       = useState(['','','','','','']);
   const [otpSent,   setOtpSent]   = useState(false);
+  const [devOtp,    setDevOtp]    = useState('');
+  const [showOtpCard, setShowOtpCard] = useState(false);
   const [logoErr,   setLogoErr]   = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const otpRefs = useRef([]);
@@ -95,7 +97,6 @@ export default function Auth() {
           }
 
           setSession(token, data.user);
-          toast.success(`Welcome${data.user?.name ? ', ' + data.user.name.split(' ')[0] : ''}! 🎉`);
           navigate('/app/chats', { replace: true });
         } catch (err) {
           console.error('[OAuth callback]', err.message);
@@ -140,10 +141,20 @@ export default function Auth() {
     const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
 
   const handleOtpChange = (i, val) => {
+    const digits = val.replace(/\D/g, '');
+    if (digits.length > 1) {
+      const next = [...otp];
+      digits.slice(0, 6 - i).split('').forEach((digit, offset) => {
+        next[i + offset] = digit;
+      });
+      setOtp(next);
+      otpRefs.current[Math.min(i + digits.length, 5)]?.focus();
+      return;
+    }
     const next = [...otp];
-    next[i] = val.slice(-1);
+    next[i] = digits.slice(-1);
     setOtp(next);
-    if (val && i < 5) otpRefs.current[i + 1]?.focus();
+    if (digits && i < 5) otpRefs.current[i + 1]?.focus();
   };
 
   const handleOtpKey = (i, e) => {
@@ -155,8 +166,11 @@ export default function Auth() {
     try {
       const res = await api.post('/auth/send-otp', { phone: form.phone });
       setOtpSent(true);
-      toast.success('OTP sent!');
-      if (res.data.dev_otp) toast(`Dev OTP: ${res.data.dev_otp}`, { icon: '🔑' });
+      
+      if (res.data.dev_otp) {
+        setDevOtp(res.data.dev_otp);
+        setShowOtpCard(true);
+      }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to send OTP');
     }
@@ -174,7 +188,7 @@ export default function Auth() {
       const otpStr = otp.join('');
       if (otpStr.length < 6) return toast.error('Enter full 6-digit OTP');
       const r = await verifyOtp(form.phone, otpStr);
-      if (r.success) { toast.success('Welcome to KimiChat! 🎉'); navigate('/app/chats'); }
+      if (r.success) { navigate('/app/chats'); }
       else toast.error(r.message);
       return;
     }
@@ -183,18 +197,68 @@ export default function Auth() {
       if (!form.name || !form.email || !form.password || !form.username)
         return toast.error('All fields are required');
       const r = await register({ name:form.name, email:form.email, password:form.password, username:form.username });
-      if (r.success) { toast.success('Account created! 🎉'); navigate('/app/chats'); }
+      if (r.success) { navigate('/app/chats'); }
       else toast.error(r.message);
     } else {
       if (!form.email || !form.password) return toast.error('Enter email & password');
       const r = await login(form.email, form.password);
-      if (r.success) { toast.success('Welcome back! 👋'); navigate('/app/chats'); }
+      if (r.success) { navigate('/app/chats'); }
       else toast.error(r.message);
     }
   };
 
     return (
     <div className={styles.wrap}>
+        {showOtpCard && devOtp && (
+          <div className={styles.otpOverlay} role="dialog" aria-modal="true" aria-label="Development OTP">
+            <div className={styles.otpCard}>
+              <button
+                type="button"
+                className={styles.otpClose}
+                aria-label="Close OTP card"
+                onClick={() => setShowOtpCard(false)}
+              >
+                ×
+              </button>
+              <div className={styles.otpIcon}>🔐</div>
+              <p className={styles.otpEyebrow}>Development OTP</p>
+              <h3 className={styles.otpTitle}>Your verification code</h3>
+              <div className={styles.otpCode} aria-label={`OTP ${devOtp}`}>
+                {devOtp.split('').map((digit, index) => (
+                  <span key={`${digit}-${index}`} style={{ animationDelay: `${index * 70}ms` }}>
+                    {digit}
+                  </span>
+                ))}
+              </div>
+              <p className={styles.otpHint}>Valid for 10 minutes · Development only</p>
+              <div className={styles.otpActions}>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(devOtp);
+                    } catch {
+                      toast.error('Could not copy OTP');
+                    }
+                  }}
+                >
+                  Copy code
+                </button>
+                <button
+                  type="button"
+                  className={styles.otpFillButton}
+                  onClick={() => {
+                    setOtp(devOtp.split(''));
+                    setShowOtpCard(false);
+                    setTimeout(() => otpRefs.current[0]?.focus(), 50);
+                  }}
+                >
+                  Use code
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       <div className={`${styles.box} animate-scale-in`}>
 
         

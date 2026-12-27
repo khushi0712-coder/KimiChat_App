@@ -136,7 +136,7 @@ export default function ProfilePanel() {
   const toggleSetting = (key) => {
     const newVal = !settingsForm[key];
     setSettingsForm(prev => ({ ...prev, [key]: newVal }));
-    toast.success(`${key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())} ${newVal ? 'Enabled' : 'Disabled'}`);
+    
   };
 
   const saveProfile = async () => {
@@ -176,7 +176,7 @@ export default function ProfilePanel() {
       
       setUser(res.data.user);
       setEditing(false);
-      toast.success('Profile updated successfully! ✨');
+      
     } catch (error) {
       console.error(error);
       toast.error(error.response?.data?.error || 'Failed to update profile');
@@ -208,7 +208,7 @@ export default function ProfilePanel() {
       });
       if (res.data.success) {
         setUser(res.data.user);
-        toast.success('Settings synchronized successfully! ✨');
+        
         setActiveSection(null);
       }
     } catch (e) {
@@ -228,7 +228,7 @@ export default function ProfilePanel() {
     try {
       const res = await api.post(`/friends/unblock/${id}`);
       if (res.data.success) {
-        toast.success('User unblocked');
+        
         fetchBlocked();
         
         if (user) {
@@ -251,7 +251,7 @@ export default function ProfilePanel() {
         setCacheProgress(100);
         setTimeout(() => {
           setClearingCache(false);
-          toast.success('Neural cache optimized & synced! ✨');
+         
         }, 800);
       } else {
         setCacheProgress(prog);
@@ -266,7 +266,7 @@ export default function ProfilePanel() {
       return;
     }
     setDevices(prev => prev.filter(d => d.id !== id));
-    toast.success(`Access revoked for ${target?.name}`);
+    
   };
 
   const handleMusicUpload = (e) => {
@@ -1255,7 +1255,7 @@ export default function ProfilePanel() {
                     <h3 style={{ margin: 0, fontSize: 16 }}>{subSection.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}</h3>
                   </div>
                   {['Everyone', 'My Contacts', 'Nobody'].map(opt => (
-                    <div key={opt} onClick={() => { setSettingsForm(p => ({ ...p, [subSection]: opt })); setSubSection(null); toast.success(`${subSection} set to ${opt}`); }}
+                    <div key={opt} onClick={() => { setSettingsForm(p => ({ ...p, [subSection]: opt })); setSubSection(null); }}
                       style={{ padding: '16px', background: settingsForm[subSection] === opt ? 'rgba(0,201,177,.1)' : 'var(--bg-card2)', borderRadius: 14, border: '1.5px solid', borderColor: settingsForm[subSection] === opt ? 'var(--teal)' : 'var(--border2)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontWeight: 600 }}>{opt}</span>
                       {settingsForm[subSection] === opt && <span style={{ color: 'var(--teal)' }}>✓</span>}
@@ -1327,7 +1327,7 @@ export default function ProfilePanel() {
                     <h3 style={{ margin: 0, fontSize: 16 }}>Notification Sound</h3>
                   </div>
                   {['Tri-tone', 'Glass', 'Chime', 'Aurora', 'None'].map(opt => (
-                    <div key={opt} onClick={() => { setSettingsForm(p => ({ ...p, notificationSound: opt })); setSubSection(null); toast.success(`Sound set to ${opt}`); }}
+                    <div key={opt} onClick={() => { setSettingsForm(p => ({ ...p, notificationSound: opt })); setSubSection(null); }}
                       style={{ padding: '16px', background: settingsForm.notificationSound === opt ? 'rgba(26,140,255,.1)' : 'var(--bg-card2)', borderRadius: 14, border: '1.5px solid', borderColor: settingsForm.notificationSound === opt ? 'var(--blue)' : 'var(--border2)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontWeight: 600 }}>{opt}</span>
                       {settingsForm.notificationSound === opt && <span style={{ color: 'var(--blue)' }}>✓</span>}

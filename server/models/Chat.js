@@ -4,6 +4,7 @@ const chatSchema = new mongoose.Schema({
   name:        { type: String, default: '' },
   isGroup:     { type: Boolean, default: false },
   isAI:        { type: Boolean, default: false },
+  aiOwner:     { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   avatar:      { type: String, default: '' },
   description: { type: String, default: '' },
 
@@ -16,5 +17,7 @@ const chatSchema = new mongoose.Schema({
   mutedBy:     [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   blockedBy:   [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
 }, { timestamps: true });
+
+chatSchema.index({ aiOwner: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Chat', chatSchema);

@@ -3,7 +3,7 @@ const router     = express.Router();
 const passport   = require('../config/passport');
 const nodemailer = require('nodemailer');
 const User       = require('../models/User');
-const Chat       = require('../models/Chat');
+const ensureAiChat = require('../services/aiChatService');
 const { generateToken, protect } = require('../middleware/auth');
 
 const getClientBaseUrl = () => {
@@ -61,7 +61,7 @@ router.post('/register', async (req, res) => {
       });
 
     const user = await User.create({ name, email: email.toLowerCase(), password, username: username.toLowerCase() });
-    await Chat.create({ name: 'Kimi AI', isAI: true, participants: [user._id], description: 'Your personal AI assistant' });
+    await ensureAiChat(user._id);
 
     res.status(201).json({ success: true, token: generateToken(user._id), user: user.toPublic() });
   } catch (err) {
@@ -261,7 +261,7 @@ router.post('/social', async (req, res) => {
         [idField]:  providerId,
         isOnline:   true,
       });
-      await Chat.create({ name: 'Kimi AI', isAI: true, participants: [user._id] });
+      await ensureAiChat(user._id);
     }
 
     res.json({ success: true, token: generateToken(user._id), user: user.toPublic() });
@@ -278,7 +278,18 @@ router.get('/me', protect, (req, res) => {
 
 router.post('/logout', protect, async (req, res) => {
   try {
-    await User.findByIdAndUpdate(req.user._id, { isOnline: false, lastSeen: new Date() });
+    const lastSeen = new Date();
+    await User.findByIdAndUpdate(req.user._id, { isOnline: false, lastSeen });
+    const io = req.app.get('io');
+    if (io) {
+      for (const friendId of req.user.friends || []) {
+        io.to(`user:${friendId}`).emit('user:status', {
+          userId: req.user._id.toString(),
+          isOnline: false,
+          lastSeen,
+        });
+      }
+    }
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (err) {
     console.error('[logout]', err.message);

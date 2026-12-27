@@ -94,7 +94,13 @@ export default function StatusPanel() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedStatusId = searchParams.get('statusId');
   const cachedStatusGroups = getCachedPageData(user?._id, 'status-groups');
-  const initialStatusGroups = Array.isArray(cachedStatusGroups) ? cachedStatusGroups : [];
+  const friendIds = (user?.friends || []).map(id =>
+    String(typeof id === 'object' ? id._id : id)
+  );
+  const initialStatusGroups = (Array.isArray(cachedStatusGroups) ? cachedStatusGroups : []).filter(group =>
+    friendIds.includes(String(group?.user?._id)) ||
+    String(group?.user?._id) === String(user?._id)
+  );
   const [statusGroups, setStatusGroups] = useState(initialStatusGroups);
   const [statusesLoading, setStatusesLoading] = useState(
     !Array.isArray(cachedStatusGroups) || initialStatusGroups.length === 0
@@ -178,6 +184,15 @@ export default function StatusPanel() {
     const handleStatusNew = (status) => {
       if (!status?._id) return;
       const ownerId = String(status.userId?._id || status.userId || '');
+      const friendIds = (user?.friends || []).map(id =>
+        String(typeof id === 'object' ? id._id : id)
+      );
+      if (
+        String(ownerId) !== String(user?._id) &&
+        !friendIds.includes(String(ownerId))
+      ) {
+        return;
+      }
 
       setStatusGroups(previous => {
         const existing = previous.some(group =>
@@ -279,7 +294,10 @@ export default function StatusPanel() {
         return;
       }
 
-      const nextGroups = res.data.statusGroups || [];
+      const nextGroups = (res.data.statusGroups || []).filter(group =>
+        friendIds.includes(String(group?.user?._id)) ||
+        String(group?.user?._id) === String(user?._id)
+      );
       statusesLoadedRef.current = true;
       setCachedPageData(user?._id, 'status-groups', nextGroups);
       setStatusGroups(nextGroups);
@@ -398,7 +416,6 @@ export default function StatusPanel() {
         setPreview(null);
         setError(null);
         fetchStatuses();
-        toast.success('Status posted! 🚀');
       }
     } catch (err) {
       console.error('Error posting status:', err);

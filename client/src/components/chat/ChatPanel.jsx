@@ -164,6 +164,20 @@ const STICKER_PACKS = [
 
 const OPENAI_KEY = import.meta.env?.VITE_OPENAI_API_KEY || '';
 
+function formatLastSeen(lastSeen) {
+  if (!lastSeen) return 'Last seen recently';
+  const date = new Date(lastSeen);
+  if (Number.isNaN(date.getTime())) return 'Last seen recently';
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (sameDay) return `Last seen today at ${time}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `Last seen yesterday at ${time}`;
+  return `Last seen ${date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })} at ${time}`;
+}
+
 async function transcribeAudio(blob) {
   if (!OPENAI_KEY) return null;
   const form = new FormData();
@@ -601,7 +615,6 @@ export default function ChatPanel({ onStartCall }) {
     const next = isMuted ? mutedChats.filter(x => x !== id) : [...mutedChats, id];
     setMutedChats(next);
     localStorage.setItem('kc_muted_chats', JSON.stringify(next));
-    toast.success(isMuted ? 'Notifications unmuted' : 'Notifications muted');
     setShowOptions(false);
   };
 
@@ -611,7 +624,6 @@ export default function ChatPanel({ onStartCall }) {
     const next = isPinned ? pinnedChats.filter(x => x !== id) : [...pinnedChats, id];
     setPinnedChats(next);
     localStorage.setItem('kc_pinned_chats', JSON.stringify(next));
-    toast.success(isPinned ? 'Chat unpinned' : 'Chat pinned');
     setShowOptions(false);
   };
 
@@ -685,8 +697,10 @@ export default function ChatPanel({ onStartCall }) {
     if (chat.isAI) return 'AI Assistant · Always active';
     if (chat.isGroup) return `${chat.participants?.length ?? 0} members`;
     const o = getOtherUser(chat);
-    return o?.isOnline ? 'Online' : 'Last seen recently';
-  }, [getOtherUser]);
+    const friendIds = (user?.friends || []).map(id => String(typeof id === 'object' ? id._id : id));
+    if (!friendIds.includes(String(o?._id))) return '';
+    return o?.isOnline ? 'Online' : formatLastSeen(o?.lastSeen);
+  }, [getOtherUser, user?.friends]);
 
   
   const handleTyping = useCallback((e) => {
@@ -743,7 +757,6 @@ export default function ChatPanel({ onStartCall }) {
     if (!result.success) throw new Error(result.message);
 
     setShowProfile(false);
-    toast.success('You have exited the group');
   };
 
   
@@ -779,7 +792,6 @@ export default function ChatPanel({ onStartCall }) {
       toast.error('Failed to send sticker');
     });
     setShowPicker(false);
-    toast.success('Sticker sent! 🎨');
   };
 
   
@@ -897,7 +909,13 @@ export default function ChatPanel({ onStartCall }) {
                   name={getChatName(activeChat)}
                   src={activeChat.isAI ? null : (activeChat.isGroup ? activeChat.avatar : activeChatOtherUser?.avatar)}
                   size={42}
-                  online={activeChat.isAI ? true : activeChatOtherUser?.isOnline}
+                  online={activeChat.isAI
+                    ? true
+                    : activeChat.isGroup
+                      ? undefined
+                      : (user?.friends || []).some(id =>
+                        String(typeof id === 'object' ? id._id : id) === String(activeChatOtherUser?._id)
+                      ) ? Boolean(activeChatOtherUser?.isOnline) : undefined}
                   gradient={activeChat.isAI
                     ? 'var(--teal),var(--blue)'
                     : activeChat.isGroup
@@ -927,7 +945,7 @@ export default function ChatPanel({ onStartCall }) {
                             onClick={async () => {
                               try {
                                 await api.post(`/friends/request/${other._id}`);
-                                toast.success('Friend request sent!');
+                            
                               } catch (err) {
                                 toast.error(err.response?.data?.message || 'Failed to send request');
                               }
@@ -1043,7 +1061,7 @@ export default function ChatPanel({ onStartCall }) {
                     <MessageBubble key={msg._id ?? i} message={msg}
                       isMe={msg.sender?._id === user?._id || msg.sender === user?._id}
                       showAvatar={thisId !== prevId}
-                      isAI={msg.isAI || msg.type === 'ai' || activeChat.isAI}
+                      isAI={msg.isAI || msg.type === 'ai'}
                       searchHighlight={searchQuery.trim()} />
                   );
                 })}
@@ -1055,7 +1073,7 @@ export default function ChatPanel({ onStartCall }) {
                   <div style={{ background: 'var(--bg-card2)', borderRadius: '4px 18px 18px 18px', padding: '10px 16px', display: 'flex', gap: 4, alignItems: 'center' }}>
                     {[0, 1, 2].map(j => <div key={j} style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--text-dim)', animation: `typingDot 1.2s ease-in-out infinite ${j * .2}s` }} />)}
                   </div>
-                  <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{typingUsers[0]?.name ?? 'Someone'} is typing…</span>
+                  
                 </div>
               )}
               <div ref={messagesEndRef} />

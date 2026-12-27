@@ -18,8 +18,16 @@ router.get('/search', protect, async (req, res) => {
         { kimichatId: { $regex: q, $options: 'i' } },
       ],
     }).select('name username avatar avatarColor isOnline kimichatId bio').limit(20);
+    const friendIds = new Set((req.user.friends || []).map(id => id.toString()));
+    const safeUsers = users.map(user => {
+      const safe = user.toObject();
+      if (!friendIds.has(safe._id.toString())) {
+        safe.isOnline = false;
+      }
+      return safe;
+    });
 
-    res.json({ success: true, users });
+    res.json({ success: true, users: safeUsers });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -53,8 +61,7 @@ router.get('/random', protect, async (req, res) => {
       { $sample: { size: 6 } },
       { $project: { name:1, username:1, avatar:1, avatarColor:1, bio:1, isOnline:1, kimichatId:1 } },
     ]);
-
-    res.json({ success: true, users });
+    res.json({ success: true, users: users.map(user => ({ ...user, isOnline: false })) });
   } catch (err) {
     console.error('❌ GET /users/random error:', err);
     res.status(500).json({ success: false, message: err.message });

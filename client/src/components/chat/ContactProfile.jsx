@@ -57,7 +57,7 @@ export default function ContactProfile({ contact, chat, onClose, onExitGroup, me
     const next = isMuted ? mutedChats.filter(x => x !== id) : [...mutedChats, id];
     setMutedChats(next);
     localStorage.setItem('kc_muted_chats', JSON.stringify(next));
-    toast.success(isMuted ? 'Notifications unmuted' : 'Notifications muted');
+   
   };
 
   const toggleBlock = () => {
@@ -179,7 +179,6 @@ export default function ContactProfile({ contact, chat, onClose, onExitGroup, me
                    const current = JSON.parse(localStorage.getItem('kc_disappearing_chats') || '{}');
                    current[chat?._id] = v;
                    localStorage.setItem('kc_disappearing_chats', JSON.stringify(current));
-                   toast.success(`Disappearing messages set to ${v}`);
                    setShowDisappearing(false);
                  }} style={{
                    padding: '6px 12px', borderRadius: 20, border: '1px solid var(--border2)',

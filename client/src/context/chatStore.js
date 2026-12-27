@@ -19,24 +19,76 @@ const useChatStore = create((set, get) => ({
     invitations: state.invitations.filter(i => i.roomId !== roomId)
   })),
 
+  ensureAiChat: async () => {
+    set({ loading: true });
+    try {
+      const res = await api.post('/chats/ai');
+      const aiChat = res.data?.chat;
+      if (!aiChat) throw new Error('AI chat was not returned by the server');
+
+      set(state => ({
+        chats: [
+          aiChat,
+          ...state.chats.filter(chat => !chat.isAI && String(chat._id) !== String(aiChat._id)),
+        ],
+        loading: false,
+      }));
+      return aiChat;
+    } catch (error) {
+      set({ loading: false });
+      throw error;
+    }
+  },
+
   fetchChats: async ({ forceFresh = false } = {}) => {
     set({ loading: true });
     try {
       const res = await api.get('/chats', forceFresh ? { forceFresh: true } : {});
-      let chats = res.data.chats;
-
+      let chats = res.data.chats || [];
       if (!chats.some(chat => chat.isAI)) {
         const aiRes = await api.post('/chats/ai');
-        chats = [aiRes.data.chat, ...chats];
+        if (aiRes.data?.chat) chats = [aiRes.data.chat, ...chats];
       }
 
-      set({ chats, loading: false });
-      return chats;
-    } catch { set({ loading: false }); }
+      const uniqueChats = [];
+      let aiChatAdded = false;
+      for (const chat of chats) {
+        if (chat.isAI) {
+          if (aiChatAdded) continue;
+          aiChatAdded = true;
+        }
+        uniqueChats.push(chat);
+      }
+
+      set({ chats: uniqueChats, loading: false });
+      return uniqueChats;
+    } catch (error) {
+      console.error('Failed to fetch chats:', error);
+      set({ loading: false });
+    }
     return [];
   },
 
   setActiveChat: (chat) => set({ activeChat: chat }),
+
+  updateChatPresence: (userId, isOnline, lastSeen) => set(state => {
+    const updateParticipant = participant => {
+      if (!participant || String(participant._id || participant) !== String(userId)) return participant;
+      return typeof participant === 'object'
+        ? { ...participant, isOnline, lastSeen: lastSeen || participant.lastSeen }
+        : participant;
+    };
+
+    const updateChat = chat => ({
+      ...chat,
+      participants: (chat.participants || []).map(updateParticipant),
+    });
+
+    return {
+      chats: state.chats.map(updateChat),
+      activeChat: state.activeChat ? updateChat(state.activeChat) : null,
+    };
+  }),
 
   removeChat: (chatId) => set(state => {
     const nextMessages = { ...state.messages };
@@ -143,17 +195,51 @@ const useChatStore = create((set, get) => ({
     });
   },
 
+  updateAIStream: (chatId, messageId, content) => {
+    set(state => {
+      const current = state.messages[chatId] || [];
+      const updated = current.map(message =>
+        String(message._id) === String(messageId)
+          ? { ...message, content, isAI: true }
+          : message
+      );
+      const updatedChats = state.chats.map(chat => {
+        const lastMessageId = chat.lastMessage?._id || chat.lastMessage;
+        if (String(chat._id) !== String(chatId) || String(lastMessageId) !== String(messageId)) {
+          return chat;
+        }
+
+        const lastMessage = typeof chat.lastMessage === 'object' && chat.lastMessage
+          ? chat.lastMessage
+          : {};
+        return {
+          ...chat,
+          lastMessage: { ...lastMessage, _id: messageId, content, isAI: true, type: lastMessage.type || 'text' },
+        };
+      });
+      return { messages: { ...state.messages, [chatId]: updated }, chats: updatedChats };
+    });
+  },
+
   updateMessage: (message) => {
     const chatId = message.chat?._id || message.chat;
     if (!chatId) return;
     set(state => {
       const current = state.messages[chatId] || [];
-      if (!current.some(item => item._id === message._id)) return {};
+      const hasMessage = current.some(item => String(item._id) === String(message._id));
+      const updatedChats = state.chats.map(chat => {
+        const lastMessageId = chat.lastMessage?._id || chat.lastMessage;
+        if (String(chat._id) !== String(chatId) || String(lastMessageId) !== String(message._id)) {
+          return chat;
+        }
+        return { ...chat, lastMessage: message };
+      });
+      if (!hasMessage && updatedChats.every((chat, index) => chat === state.chats[index])) return {};
       return {
-        messages: {
-          ...state.messages,
-          [chatId]: current.map(item => item._id === message._id ? message : item),
-        },
+        messages: hasMessage
+          ? { ...state.messages, [chatId]: current.map(item => String(item._id) === String(message._id) ? message : item) }
+          : state.messages,
+        chats: updatedChats,
       };
     });
   },

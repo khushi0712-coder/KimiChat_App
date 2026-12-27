@@ -147,7 +147,7 @@ export default function FriendsPanel({ onStartCall }) {
 
     try {
       await api.post(`/friends/request/${userId}`);
-      toast.success(`Request sent to ${userName}!`);
+     
       setRandomUsers(prev => prev.filter(u => u._id !== userId));
     } catch (error) {
       const message = error.response?.data?.message || 'Failed to send request';
@@ -165,7 +165,7 @@ export default function FriendsPanel({ onStartCall }) {
 
     try {
       await api.post(`/friends/accept/${fromId}`);
-      toast.success(`You are now friends with ${fromName}!`);
+      
       setRequests(prev => prev.filter(r => r.from?._id !== fromId));
       await fetchFriends();
       
@@ -192,7 +192,7 @@ export default function FriendsPanel({ onStartCall }) {
     try {
       await api.delete(`/friends/request/${fromId}`);
       setRequests(prev => prev.filter(r => r.from?._id !== fromId));
-      toast.success('Request rejected');
+      
     } catch (error) {
       toast.error('Failed to reject request');
       console.error('Reject error:', error);
@@ -235,8 +235,7 @@ export default function FriendsPanel({ onStartCall }) {
 
     const handleFriendAccepted = ({ by }) => {
       if (by?.name) {
-        toast.success(`🎉 ${by.name} accepted your friend request!`);
-        fetchFriends();
+          fetchFriends();
       }
     };
 
@@ -456,6 +455,8 @@ export default function FriendsPanel({ onStartCall }) {
                 <FriendCard
                   key={friend._id}
                   user={friend}
+                  showPresence
+                  subtitle={friend.isOnline ? '🟢 Online' : `⚫ Offline${friend.lastSeen ? ` · ${formatAgo(friend.lastSeen)}` : ''}`}
                   actions={[
                     {
                       icon: '💬',
@@ -754,7 +755,7 @@ export default function FriendsPanel({ onStartCall }) {
                 <button
                   onClick={() => {
                     navigator.clipboard.writeText(`kimichat.app/u/${user?.username}`);
-                    toast.success('Copied!');
+                    
                   }}
                   aria-label="Copy profile link"
                   style={{
@@ -781,7 +782,7 @@ export default function FriendsPanel({ onStartCall }) {
   );
 }
 
-function FriendCard({ user, subtitle, actions }) {
+function FriendCard({ user, subtitle, actions, showPresence = false }) {
   if (!user) return null;
 
   return (
@@ -804,7 +805,7 @@ function FriendCard({ user, subtitle, actions }) {
         name={user.name}
         src={user.avatar}
         size={48}
-        online={user.isOnline}
+        online={showPresence ? Boolean(user.isOnline) : undefined}
         gradient={`${user.avatarColor || '#00c9b1'},var(--blue)`}
         alt={user.name}
       />

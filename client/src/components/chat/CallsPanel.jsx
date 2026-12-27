@@ -2,6 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import Avatar from '../ui/Avatar';
 import useChatStore from '../../context/chatStore';
+import useAuthStore from '../../context/authStore';
 
 export default function CallsPanel({ onStartCall }) {
   const { callLogs: logs, clearCallLogs } = useChatStore();
@@ -358,6 +359,9 @@ export default function CallsPanel({ onStartCall }) {
 function CallRow({ log, onStartCall }) {
   const isIncoming = log.direction === 'incoming';
   const isMissed = log.status === 'missed';
+  const { user } = useAuthStore();
+  const friendIds = (user?.friends || []).map(id => String(typeof id === 'object' ? id._id : id));
+  const isFriend = friendIds.includes(String(log.user?._id));
 
   return (
     <div style={{
@@ -372,7 +376,7 @@ function CallRow({ log, onStartCall }) {
         name={log.user.name}
         src={log.user.avatar}
         size={48}
-        online={log.user.isOnline}
+        online={isFriend ? Boolean(log.user?.isOnline) : undefined}
       />
 
       <div style={{ flex: 1, minWidth: 0 }}>

@@ -5,6 +5,8 @@ import useAuthStore from '../../context/authStore';
 import { toast } from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import { Image as ImageIcon } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const EMOJI_REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
@@ -88,6 +90,28 @@ export default function MessageBubble({ message, isMe, showAvatar, isAI, searchH
           alt="media" 
           style={{ maxWidth: '100%', borderRadius: 12, marginTop: 4, display: 'block', border: '1px solid var(--border2)' }} 
         />
+      );
+    }
+
+    if (isAI) {
+      return (
+        <div className="ai-markdown">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              a: ({ children, ...props }) => (
+                <a {...props} target="_blank" rel="noopener noreferrer">{children}</a>
+              ),
+              table: ({ children, ...props }) => (
+                <div className="ai-markdown-table">
+                  <table {...props}>{children}</table>
+                </div>
+              ),
+            }}
+          >
+            {rawContent}
+          </ReactMarkdown>
+        </div>
       );
     }
 
